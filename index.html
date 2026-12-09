@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문명대전 시험판</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Malgun Gothic", system-ui, sans-serif; color: #fff; }
+  /* 1280×720 무대를 창에 맞춰 늘림 */
+  #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; background: #0b0d0a; user-select: none; }
+  #cv { position: absolute; left: 0; top: 32px; }
+
+  /* 위 메뉴 줄 — 워크3 처럼 돌 · 금테 */
+  #topbar { position: absolute; left: 0; top: 0; width: 1280px; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 6px; box-sizing: border-box;
+    background: linear-gradient(#3a3d44, #1c1e22); border-bottom: 2px solid #6b5a2e; }
+  #topbar .mb { background: linear-gradient(#2a3550, #121a2c); border: 1px solid #8c7a45; color: #e8d9a8; font-size: 12px; padding: 3px 10px; border-radius: 3px; }
+  #topbar .grow { flex: 1; }
+  #topbar .res { display: flex; gap: 4px; }
+  #topbar .res span { background: #0c0e10; border: 1px solid #555; min-width: 90px; padding: 2px 8px; font-size: 14px; text-align: right; border-radius: 2px; }
+  #topbar .res span i { float: left; font-style: normal; }
+  #topbar .up { color: #6f6; border: 1px solid #555; background: #0c0e10; padding: 2px 8px; font-size: 13px; }
+
+  /* 오른쪽 위 점수판(멀티보드) */
+  #timebox { position: absolute; right: 8px; top: 40px; width: 190px; background: rgba(0,0,0,.85); border: 2px solid #8c7a45; border-radius: 4px; padding: 3px 10px; font-size: 15px; color: #ffcc00; display: flex; justify-content: space-between; }
+  #board { position: absolute; right: 8px; top: 74px; width: 380px; background: rgba(0,0,0,.82); border: 2px solid #8c7a45; border-radius: 4px; font-size: 12px; }
+  #board .ttl { text-align: center; color: #ff3b3b; padding: 2px; border-bottom: 1px solid #555; }
+  #board table { width: 100%; border-collapse: collapse; }
+  #board td, #board th { padding: 1px 5px; text-align: right; white-space: nowrap; }
+  #board th { color: #ffcc00; font-weight: normal; }
+  #board td:first-child, #board th:first-child { text-align: left; }
+  #board .ex td { color: #ffcc00; }
+
+  /* 왼쪽 알림 */
+  #msgs { position: absolute; left: 14px; top: 330px; width: 560px; font-size: 14px; text-shadow: 1px 1px 2px #000, 0 0 3px #000; pointer-events: none; }
+  #msgs div { margin: 2px 0; transition: opacity .6s; }
+  #msgs .err { color: #ffcc00; }
+
+  /* 아래 콘솔 */
+  #console { position: absolute; left: 0; bottom: 0; width: 1280px; height: 176px;
+    background: linear-gradient(#4a4d52, #26282c 18%, #1b1c1f); border-top: 3px solid #6b5a2e; box-shadow: 0 -4px 10px rgba(0,0,0,.7); }
+  #mini { position: absolute; left: 10px; top: 10px; width: 230px; height: 156px; border: 3px solid #6b5a2e; background: #000; }
+  #info { position: absolute; left: 260px; top: 12px; width: 640px; height: 152px; background: #050505; border: 3px solid #3d3f44; border-radius: 4px; display: flex; gap: 14px; padding: 10px; box-sizing: border-box; }
+  #portrait { width: 110px; height: 126px; border: 3px solid #6b5a2e; border-radius: 6px; background: #111; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: bold; flex: none; }
+  #info .body { flex: 1; }
+  #info .nm { text-align: center; font-size: 17px; margin-bottom: 6px; }
+  #info .ln { font-size: 13px; color: #ddd; margin: 3px 0; }
+  #info .ln b { color: #ffcc00; font-weight: normal; }
+  #info .hp { color: #5fdc5f; text-align: center; margin-top: 4px; }
+  #cmd { position: absolute; right: 12px; top: 10px; width: 330px; height: 156px; display: grid; grid-template-columns: repeat(4, 76px); grid-template-rows: repeat(3, 48px); gap: 6px; padding: 4px; box-sizing: border-box;
+    background: #0a0a0a; border: 3px solid #3d3f44; }
+  #cmd .c { border: 2px solid #6b5a2e; background: linear-gradient(#3b4a5e, #1a2230); border-radius: 3px; font-size: 12px; line-height: 1.15; text-align: center; padding: 3px 2px; box-sizing: border-box; cursor: pointer; overflow: hidden; }
+  #cmd .c small { display: block; color: #ffcc00; font-size: 11px; }
+  #cmd .c:hover { border-color: #ffd34a; }
+  #cmd .c.dis { filter: grayscale(1) brightness(.5); cursor: default; }
+  #cmd .c.red { background: linear-gradient(#5e2a2a, #2a1111); }
+  #cmd .c.empty { border-color: #222; background: #0d0d0d; cursor: default; }
+  #tip { position: absolute; right: 12px; bottom: 184px; width: 300px; background: rgba(0,0,0,.92); border: 2px solid #8c7a45; padding: 8px 10px; font-size: 13px; display: none; }
+  #tip b { color: #ffcc00; }
+  #over { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 56px; font-weight: bold; background: rgba(0,0,0,.6); text-shadow: 0 0 12px #000; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" width="1280" height="512"></canvas>
+  <div id="topbar"></div>
+  <div id="timebox"></div>
+  <div id="board"></div>
+  <div id="msgs"></div>
+  <div id="console">
+    <canvas id="mini" width="230" height="156"></canvas>
+    <div id="info"></div>
+    <div id="cmd"></div>
+  </div>
+  <div id="tip"></div>
+  <div id="over"></div>
+  <div id="armtab" onclick="this.style.display='none'" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:20;color:#ddd"></div>
+</div>
+<script src="data.js"></script>
+<script src="sim.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

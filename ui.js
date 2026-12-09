@@ -1,0 +1,704 @@
+// 시험판 화면 — 워크3 짜임: 위에서 본 큰 지도(화면 이동) · 일꾼으로 짓기 · 전장의 안개
+// 위 메뉴 · 오른쪽 위 점수판 · 아래 콘솔(미니맵 / 정보 / 명령 카드). 나는 서쪽(0), 컴퓨터는 동쪽(1)
+const ME = 0, AI = 1;
+let G = newGame(), speed = 1, paused = false, last = performance.now(), aiT = 0;
+let sel = null;          // {k:'workers', ids} | {k:'bld', side, id} | {k:'base', side} | {k:'unit', id} | {k:'tower', id}
+let placing = null;      // 짓기 자리 고르는 중인 건물 종류
+const msgs = [], seen = new Set(), hpPrev = new Map(), flash = new Map();
+const cam = { x: 0, y: BASE_POS[ME].y - 256 };
+const mouse = { x: 0, y: 0, sx: 640, sy: 360, in: false }, keys = new Set();
+let drag = null;         // 끌어서 고르기 {x0,y0,x1,y1} (화면 좌표)
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), cx = cv.getContext('2d'), mini = $('mini'), mx = mini.getContext('2d');
+const VW = cv.width, VH = cv.height;
+const fog = document.createElement('canvas'); fog.width = VW; fog.height = VH; const fx = fog.getContext('2d');
+const KO = { slash: '베기', thrust: '찌르기', crush: '충격', arrow: '화살', shot: '납탄', bullet: '총탄', auto: '연사', snipe: '저격', missile: '미사일', shell: '포탄', blast: '폭발', ap: '철갑', fire: '화염', tower: '타워', none: '무장갑', leather: '가죽', mail: '사슬갑', plate: '중갑', wood: '목조', steel: '강철', fort: '요새' };
+const SIDE_COL = ['#3b8cff', '#ff4a3a'];
+const towerPos = towerWorld;
+const unitPos = u => { const p = unitWorld(u); return { x: p.x, y: p.y - 36 + (u.id % 7) * 12 }; };
+
+// ── 무대 맞추기 · 화면 좌표 ──
+let scale = 1;
+function fit() {
+  scale = Math.min(innerWidth / 1280, innerHeight / 720);
+  Object.assign($('stage').style, { transformOrigin: 'center', transform: `translate(-50%,-50%) scale(${scale})` });
+}
+addEventListener('resize', fit); fit();
+const toCanvas = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH }; };
+const toWorld = p => ({ x: p.x + cam.x, y: p.y + cam.y });
+
+// ── 시야: 규칙과 같은 시야(sim.js visionSources)로 안개를 그린다 ──
+const sources = side => visionSources(G, side);
+let vis = [];
+const visible = (x, y) => vis.some(s => (s.x - x) ** 2 + (s.y - y) ** 2 < s.r * s.r);
+
+// ── 돌리기 ──
+function loop(now) {
+  const real = Math.min(0.1, (now - last) / 1000);
+  let dt = real * speed;
+  last = now;
+  if (!paused) while (dt > 0 && !G.over) {
+    const d = Math.min(dt, 0.05);
+    step(G, d); dt -= d; aiT += d;
+    if (aiT >= 2) { aiT = 0; aiThink(G, AI); }
+  }
+  scroll(real);
+  vis = sources(ME);
+  for (const b of G.sides[AI].bld) if (visible(b.wx + BS / 2, b.wy + BS / 2)) seen.add(b.id);
+  if (visible(BASE_POS[AI].x, BASE_POS[AI].y)) seen.add('base');
+  pullLog();
+  watchAlerts(now);
+  draw(); drawMini(); renderTop(); renderBoard(); renderMsgs();
+  requestAnimationFrame(loop);
+}
+function scroll(dt) {
+  const v = 900 * dt;
+  if (keys.has('ArrowLeft') || keys.has('a') || (mouse.in && mouse.sx < 10)) cam.x -= v;
+  if (keys.has('ArrowRight') || keys.has('d') || (mouse.in && mouse.sx > 1270)) cam.x += v;
+  if (keys.has('ArrowUp') || keys.has('w') || (mouse.in && mouse.sy < 10)) cam.y -= v;
+  if (keys.has('ArrowDown') || keys.has('s') || (mouse.in && mouse.sy > 710)) cam.y += v;
+  cam.x = Math.max(0, Math.min(W - VW, cam.x)); cam.y = Math.max(0, Math.min(H - VH + 120, cam.y));
+}
+function pullLog() { // sim 은 마지막 8줄만 두므로 마지막 줄 문구로 새 알림을 가린다
+  const l = G.log[G.log.length - 1];
+  if (l && l !== pullLog.prev) { pullLog.prev = l; notify(l.replace(/^\[\d+턴\] /, '')); }
+}
+function notify(text, err) { msgs.push({ text, t: performance.now(), err }); if (msgs.length > 6) msgs.shift(); }
+
+// ── 전장 그리기 ──
+// ── 땅 텍스처: 몬스터 오픈월드의 손그림 바닥(art/tex_*.png, 512px 반복). 불러오기 전에는 색으로 ──
+const TEX = {}, TEX_FALLBACK = { grass: '#4f8a2e', dirt: '#b98a5a', rock_top: '#8a7a66', stone: '#9a8a70', water: '#2fa8c8', sand: '#e8cf96', pave: '#b8aa90', cave_rock: '#4a3e38' };
+for (const k of Object.keys(TEX_FALLBACK)) {
+  const im = new Image();
+  im.onload = () => { const p = cx.createPattern(im, 'repeat'); p.setTransform(new DOMMatrix().scale(0.6)); TEX[k] = p; };
+  im.src = `art/tex_${k}.png`;
+}
+const tex = k => TEX[k] || TEX_FALLBACK[k];
+function draw() {
+  cx.save(); cx.translate(-cam.x, -cam.y);
+  // 땅 · 바다 · 길
+  cx.fillStyle = tex('grass'); cx.fillRect(0, 0, W, H);
+  cx.fillStyle = tex('water'); cx.fillRect(0, 0, W, COAST);
+  cx.fillStyle = 'rgba(4,24,70,.55)'; cx.fillRect(0, 0, W, COAST);                        // 깊은 바다는 어둡게
+  for (const r of SHALLOW) { // 얕은 바다: 밝은 물
+    cx.fillStyle = tex('water'); roundRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 + 20, 60); cx.fill();
+    cx.fillStyle = 'rgba(160,240,220,.22)'; roundRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 + 20, 60); cx.fill();
+  }
+  cx.fillStyle = tex('sand'); cx.fillRect(0, COAST - 14, W, 30);                           // 바닷가 모래
+  cx.fillStyle = tex('water'); cx.fillRect(W / 2 - RIVER, COAST, RIVER * 2, H - COAST);       // 가운데 강
+  cx.fillStyle = 'rgba(4,24,70,.3)'; cx.fillRect(W / 2 - RIVER, COAST, RIVER * 2, H - COAST);
+  for (const [x0, y0, x1, y1] of REGIONS) { // 땅 덩이: 둘레가 흙길, 속은 지나갈 수 없는 바위
+    cx.strokeStyle = tex('dirt'); cx.lineWidth = 46; roundRect(x0, y0, x1 - x0, y1 - y0, 90); cx.stroke();
+    cx.fillStyle = tex('cave_rock'); roundRect(x0 + 30, y0 + 30, x1 - x0 - 60, y1 - y0 - 60, 70); cx.fill();
+    cx.fillStyle = tex('rock_top'); roundRect(x0 + 70, y0 + 70, x1 - x0 - 140, y1 - y0 - 140, 50); cx.fill();
+  }
+  for (const l of [1, 2]) { cx.fillStyle = tex('dirt'); cx.fillRect(LX0 - 40, LY[l] - 40, LX1 - LX0 + 80, 80); }
+  for (const s of [0, 1]) { // 도시에서 길 셋으로 가는 세로 흙길 · 도시 둘레 자갈길
+    const vx = s ? LX1 + 40 : LX0 - 40, bp = BASE_POS[s];
+    cx.fillStyle = tex('dirt'); cx.fillRect(vx - 30, COAST, 60, LY[2] - COAST + 40);
+    cx.strokeStyle = tex('dirt'); cx.lineWidth = 60; cx.beginPath(); cx.moveTo(bp.x, bp.y); cx.lineTo(vx, bp.y); cx.stroke();
+    cx.fillStyle = tex('pave'); cx.beginPath(); cx.arc(bp.x, bp.y, 190, 0, 7); cx.fill();
+  }
+  cx.lineWidth = 1;
+  // 건설 격자(짓는 중일 때만)
+  if (placing) {
+    cx.strokeStyle = 'rgba(255,255,255,.07)';
+    for (let x = 0; x <= W; x += GRID) { cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, H); cx.stroke(); }
+    for (let y = 0; y <= H; y += GRID) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(W, y); cx.stroke(); }
+  }
+  // 비콘
+  for (const b of G.beacons) {
+    const x = LX0 + b.x * PX, y = LY[b.lane] - 60;
+    cx.fillStyle = '#ccc'; cx.fillRect(x - 2, y, 4, 50);
+    cx.fillStyle = b.owner < 0 ? '#999' : SIDE_COL[b.owner];
+    const wave = Math.sin(performance.now() / 200 + b.x) * 3;
+    cx.beginPath(); cx.moveTo(x + 2, y); cx.lineTo(x + 34, y + 10 + wave); cx.lineTo(x + 2, y + 22); cx.fill();
+    cx.strokeStyle = 'rgba(255,255,255,.25)'; cx.beginPath(); cx.arc(x, LY[b.lane], 60 * PX / 1.2, 0, 7); cx.stroke();
+  }
+  // 본진
+  for (const s of G.sides) {
+    if (s.i === AI && !seen.has('base')) continue;
+    const p = BASE_POS[s.i];
+    cityArt(s, p);
+    cx.fillStyle = '#fff'; cx.font = 'bold 16px sans-serif'; cx.textAlign = 'center'; cx.fillText(`${ERAS[s.era]}도시`, p.x, p.y + 64); cx.textAlign = 'left';
+    hpBar(p.x - 60, p.y - 92, 120, s.baseHp / s.baseMax, 5);
+    if (sel && sel.k === 'base' && sel.side === s.i) ring(p.x, p.y + 20, 110, 90);
+  }
+  // 건물 (적은 본 적 있는 것만)
+  for (const s of G.sides) for (const b of s.bld) {
+    if (s.i === AI && !seen.has(b.id)) continue;
+    const ox = b.wx, oy = b.wy;
+    cx.globalAlpha = b.done ? 1 : 0.55;
+    cx.fillStyle = 'rgba(0,0,0,.25)'; cx.fillRect(ox + 4, oy + 6, BS - 4, BS - 4);     // 그림자
+    cx.fillStyle = SIDE_COL[s.i]; cx.fillRect(ox + 2, oy + BS - 6, BS - 4, 4);           // 편 색 띠
+    bldArt(b, s, ox, oy);
+    if (!b.on) { cx.fillStyle = 'rgba(30,30,30,.6)'; cx.fillRect(ox, oy, BS, BS); cx.fillStyle = '#fff'; cx.font = 'bold 13px sans-serif'; cx.textAlign = 'center'; cx.fillText('꺼짐', ox + BS / 2, oy + BS / 2 + 5); cx.textAlign = 'left'; }
+    cx.globalAlpha = 1;
+    cx.fillStyle = 'rgba(0,0,0,.6)'; cx.font = 'bold 11px sans-serif'; cx.textAlign = 'center';
+    const nm = b.type || (BUILD[b.kind].name || b.kind); cx.fillText(nm, ox + BS / 2 + 1, oy + BS + 9); cx.fillStyle = '#fff'; cx.fillText(nm, ox + BS / 2, oy + BS + 8); cx.textAlign = 'left';
+    if (!b.done) { cx.fillStyle = '#000'; cx.fillRect(ox + 6, oy + BS - 12, BS - 12, 6); cx.fillStyle = '#ffcc00'; cx.fillRect(ox + 6, oy + BS - 12, (BS - 12) * b.prog, 6); }
+    if (b.up) { cx.fillStyle = '#000'; cx.fillRect(ox + 6, oy + BS - 12, BS - 12, 6); cx.fillStyle = '#7fd0ff'; cx.fillRect(ox + 6, oy + BS - 12, (BS - 12) * (1 - b.up.left / b.up.total), 6); }
+    if (b.hp < b.max) hpBar(ox + 6, oy - 6, BS - 12, b.hp / b.max, 4); // 다친 건물만 체력 막대
+    if (sel && sel.k === 'bld' && (sel.ids ? sel.ids.includes(b.id) : sel.id === b.id)) ring(ox + BS / 2, oy + BS / 2 + 10, 52, 44);
+  }
+  // 타워
+  for (const t of G.towers) {
+    const p = towerPos(t);
+    if (t.side === AI && !visible(p.x, p.y)) continue;
+    cx.fillStyle = '#2a2a2a'; cx.fillRect(p.x - 16, p.y - 16, 32, 32);
+    cx.fillStyle = t.side ? '#b9382c' : '#2f73c8'; cx.fillRect(p.x - 11, p.y - 30, 22, 38);
+    cx.fillStyle = '#ddd'; cx.fillRect(p.x - 14, p.y - 34, 28, 6);
+    hpBar(p.x - 16, p.y - 42, 32, t.hp / t.max);
+    if (sel && sel.k === 'tower' && sel.id === t.id) ring(p.x, p.y + 6, 26, 22);
+  }
+  // 유닛
+  const now = performance.now();
+  for (const u of G.units) {
+    const p = unitPos(u);
+    if (u.side === AI && !visible(p.x, p.y)) continue;
+    const d = U[u.type];
+    const prev = hpPrev.get(u.id); if (prev !== undefined && u.hp < prev) flash.set(u.id, now); hpPrev.set(u.id, u.hp);
+    cx.fillStyle = now - (flash.get(u.id) || 0) < 90 ? '#fff' : u.side ? ['#ffb3a8', '#ff8a7a', '#ff6a58', '#f04a38', '#dc3626', '#c92a1b', '#a51d10', '#8a160c', '#6d0f06'][d.tier] : ['#c2e0ff', '#8ec2ff', '#62aaff', '#3f92f6', '#2f7ce4', '#1b62c9', '#124aa0', '#0e3d88', '#0a2f6c'][d.tier]; // 단계가 오를수록 짙게
+    shape(d, p.x, p.y, cx.fillStyle, 1.3);
+    hpBar(p.x - 9, p.y - 14, 18, u.hp / d.hp);
+    if (sel && sel.k === 'unit' && sel.id === u.id) ring(p.x, p.y + 4, 14, 10);
+  }
+  if (hpPrev.size > 3000) hpPrev.clear();
+  // 투사체: 확정 공격은 작은 점(대상을 따라감), 논타깃은 큰 돌(떨어질 자리로) — 떨어진 자리에 범위 원
+  for (const sh of G.shots) {
+    const k = Math.min(1, sh.t / sh.dur), to = sh.aoe || !sh.tgt.type ? sh.to : (sh.tgt.hp > 0 ? unitWorld(sh.tgt) : sh.to);
+    const p = lerp(sh.from, to, k), arc = sh.aoe ? Math.sin(k * Math.PI) * 40 : 0;
+    if (sh.side === AI && !visible(p.x, p.y)) continue;
+    cx.fillStyle = sh.aoe ? '#3a2a1a' : sh.side ? '#ffd0c8' : '#e8f4ff';
+    cx.beginPath(); cx.arc(p.x, p.y - 20 - arc, sh.aoe ? 6 : 3, 0, 7); cx.fill();
+    if (sh.aoe && k > 0.85) { cx.strokeStyle = 'rgba(255,160,60,.6)'; cx.beginPath(); cx.arc(sh.to.x, sh.to.y, sh.aoe * PX, 0, 7); cx.stroke(); }
+  }
+  // 일꾼
+  for (const w of G.workers) {
+    if (w.side === AI && !visible(w.x, w.y)) continue;
+    cx.fillStyle = w.inv ? '#b070d0' : w.side ? '#e0a080' : '#d8c070'; cx.beginPath(); cx.arc(w.x, w.y, w.era ? 11 : 9, 0, 7); cx.fill();
+    if (w.inv) { cx.fillStyle = '#fff'; cx.font = 'bold 10px sans-serif'; cx.textAlign = 'center'; cx.fillText('발', w.x, w.y + 4); cx.textAlign = 'left'; } // 발명가
+    else { cx.fillStyle = '#6b4a2a'; cx.fillRect(w.x + 5, w.y - 10, 3, 14); } // 일꾼 망치
+    if (sel && sel.k === 'workers' && sel.ids.includes(w.id)) ring(w.x, w.y + 4, 14, 10);
+  }
+  // 짓기 자리 미리 보기
+  if (placing && mouse.in && mouse.y >= 0 && mouse.y <= VH) {
+    const p = snap(toWorld(mouse)), ok = !placeOk(G, ME, placing, p.x, p.y);
+    cx.fillStyle = ok ? 'rgba(80,255,80,.35)' : 'rgba(255,60,60,.35)'; cx.fillRect(p.x, p.y, BS, BS);
+    cx.strokeStyle = ok ? '#5f5' : '#f55'; cx.strokeRect(p.x, p.y, BS, BS);
+  }
+  cx.restore();
+  // 안개: 지금 보이는 곳만 밝게
+  fx.globalCompositeOperation = 'source-over'; fx.clearRect(0, 0, VW, VH); fx.fillStyle = 'rgba(0,0,0,.62)'; fx.fillRect(0, 0, VW, VH);
+  fx.globalCompositeOperation = 'destination-out';
+  for (const s of vis) { const gr = fx.createRadialGradient(s.x - cam.x, s.y - cam.y, s.r * 0.7, s.x - cam.x, s.y - cam.y, s.r); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)'); fx.fillStyle = gr; fx.beginPath(); fx.arc(s.x - cam.x, s.y - cam.y, s.r, 0, 7); fx.fill(); }
+  cx.drawImage(fog, 0, 0);
+  if (drag) { cx.strokeStyle = '#3f3'; cx.strokeRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0); }
+  $('over').style.display = G.over ? 'flex' : 'none';
+  if (G.over) $('over').textContent = G.over.winner === ME ? '승리' : '패배';
+}
+const snap = p => ({ x: Math.round((p.x - BS / 2) / GRID) * GRID, y: Math.round((p.y - BS / 2) / GRID) * GRID });
+// ── 임시 그림(12-09 사용자: 그림 뽑기 전까지 종류가 구별되게) — 몸은 편 색, 무기 · 생김새는 흰 선 ──
+function line(pts, w = 2, col = '#fff') { cx.strokeStyle = col; cx.lineWidth = w; cx.beginPath(); cx.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) cx.lineTo(pts[i], pts[i + 1]); cx.stroke(); cx.lineWidth = 1; }
+function kindOf(d) { // 유닛 모양 갈래
+  if (d.ship) return 'ship'; if (d.air) return 'air'; if (d.armor) return 'tank'; if (d.aa) return 'aa';
+  if (d.role === 'siege') return d.tier >= 5 || d.atk === 'shell' && d.tier === 4 ? 'cannon' : 'catapult';
+  if (d.cav) return d.rng > 60 ? 'hcav' : 'cav';
+  if (d.gun) return 'gun'; if (d.role === 'ranged') return 'bow';
+  if (d.line === 'spear' || d.role === 'pike') return 'spear'; if (d.line === 'barb') return 'axe';
+  return 'sword';
+}
+function shape(d, x, y, body = cx.fillStyle, s = 1) {
+  const k = kindOf(d), o = '#fff', dark = 'rgba(0,0,0,.55)';
+  cx.save(); cx.translate(x, y); cx.scale(s, s); cx.fillStyle = body;
+  const disc = r => { cx.beginPath(); cx.arc(0, 0, r, 0, 7); cx.fill(); cx.strokeStyle = dark; cx.stroke(); };
+  if (k === 'ship') {
+    cx.beginPath(); cx.moveTo(-16, -2); cx.lineTo(16, -2); cx.lineTo(10, 8); cx.lineTo(-10, 8); cx.fill(); cx.strokeStyle = dark; cx.stroke();
+    if (d.tier >= 5) { cx.fillStyle = '#444'; cx.fillRect(-3, -12, 6, 10); cx.fillStyle = '#ccc'; cx.fillRect(-10, -7, 6, 5); } // 증기선 · 군함: 굴뚝 · 함교
+    else { line([0, -2, 0, -18], 2, '#6b4a2a'); cx.fillStyle = o; cx.beginPath(); cx.moveTo(1, -17); cx.lineTo(11, -6); cx.lineTo(1, -5); cx.fill(); } // 돛
+  } else if (k === 'air') {
+    cx.beginPath(); cx.ellipse(0, -10, 3.5, 13, 0, 0, 7); cx.fill();              // 몸통
+    cx.beginPath(); cx.moveTo(-15, -10); cx.lineTo(15, -10); cx.lineTo(13, -5); cx.lineTo(-13, -5); cx.fill(); // 날개
+    cx.fillRect(-6, 0, 12, 3);                                                     // 꼬리 날개
+    cx.fillStyle = 'rgba(0,0,0,.3)'; cx.beginPath(); cx.ellipse(0, 10, 9, 3, 0, 0, 7); cx.fill(); // 그림자
+  } else if (k === 'tank') {
+    cx.fillStyle = '#333'; cx.fillRect(-13, -9, 26, 4); cx.fillRect(-13, 5, 26, 4); // 궤도
+    cx.fillStyle = body; cx.fillRect(-11, -6, 22, 12); cx.strokeStyle = dark; cx.strokeRect(-11, -6, 22, 12);
+    disc(5); line([4, 0, 17, 0], 3, '#ddd');                                       // 포탑 · 포
+  } else if (k === 'catapult' || k === 'cannon') {
+    cx.fillRect(-11, -4, 22, 7); cx.strokeStyle = dark; cx.strokeRect(-11, -4, 22, 7);
+    cx.fillStyle = '#3a2a1a'; for (const wx of [-8, 8]) { cx.beginPath(); cx.arc(wx, 5, 4, 0, 7); cx.fill(); } // 바퀴
+    if (k === 'cannon') line([-4, -1, 15, -9], 4, '#ddd');                        // 포신
+    else { line([-6, 0, 9, -14], 2.5, '#c8a060'); cx.fillStyle = '#c8a060'; cx.beginPath(); cx.arc(9, -14, 3, 0, 7); cx.fill(); } // 던지는 팔
+  } else if (k === 'cav' || k === 'hcav') {
+    cx.beginPath(); cx.ellipse(0, 3, 12, 6, 0, 0, 7); cx.fill(); cx.strokeStyle = dark; cx.stroke(); // 말 몸
+    cx.beginPath(); cx.ellipse(12, -3, 4, 3, -0.6, 0, 7); cx.fill();               // 말 머리
+    cx.fillStyle = '#e8d8b0'; cx.beginPath(); cx.arc(-1, -5, 4.5, 0, 7); cx.fill(); // 탄 사람
+    if (k === 'hcav') { cx.strokeStyle = o; cx.lineWidth = 1.8; cx.beginPath(); cx.arc(-5, -5, 7, -1.2, 1.2); cx.stroke(); cx.lineWidth = 1; }
+    else line([-2, -6, 16, -14], 2, o);                                             // 창 · 칼
+  } else {
+    disc(8);
+    if (k === 'sword') { line([-5, 6, 9, -10], 2.5, o); line([-1, -2, 4, 3], 2, o); }
+    else if (k === 'axe') { line([-6, 7, 7, -8], 2, '#c8a060'); cx.fillStyle = o; cx.beginPath(); cx.moveTo(4, -11); cx.lineTo(12, -6); cx.lineTo(7, -3); cx.fill(); }
+    else if (k === 'spear') { line([2, 12, 2, -16], 2, '#c8a060'); cx.fillStyle = o; cx.beginPath(); cx.moveTo(2, -21); cx.lineTo(5, -14); cx.lineTo(-1, -14); cx.fill(); }
+    else if (k === 'bow') { cx.strokeStyle = o; cx.lineWidth = 2; cx.beginPath(); cx.arc(2, 0, 11, -1.1, 1.1); cx.stroke(); line([7, -10, 7, 10], 1, o); }
+    else if (k === 'gun') line([-8, 2, 15, -3], 3, '#222');
+    else if (k === 'aa') { line([-3, 0, 3, -17], 2.5, '#ddd'); line([3, 0, 9, -17], 2.5, '#ddd'); }
+  }
+  cx.restore();
+}
+// 건물 그림: 판 위에 종류마다 다른 생김새 + 아래 이름
+function bldArt(b, s, x, y) {
+  const c = BUILD[b.kind], m = BS / 2, X = x + m, Y = y + m, team = SIDE_COL[s.i], wood = '#7a5530', stone = '#b8b0a0', roof = s.i ? '#8a2a22' : '#2a4f8a';
+  const box = (x0, y0, w, h, col) => { cx.fillStyle = col; cx.fillRect(X + x0, Y + y0, w, h); cx.strokeStyle = 'rgba(0,0,0,.5)'; cx.strokeRect(X + x0, Y + y0, w, h); };
+  const tri = (x0, y0, w, h, col) => { cx.fillStyle = col; cx.beginPath(); cx.moveTo(X + x0, Y + y0 + h); cx.lineTo(X + x0 + w / 2, Y + y0); cx.lineTo(X + x0 + w, Y + y0 + h); cx.fill(); };
+  if (c.cat === 'prod') {
+    if (b.kind === '갤리선') { // 부두: 나무 잔교 + 기둥
+      cx.fillStyle = wood; cx.fillRect(x + 6, y + 18, BS - 12, 30); cx.strokeStyle = '#4a3018';
+      for (let i = 1; i < 7; i++) { cx.beginPath(); cx.moveTo(x + 6 + i * 10, y + 18); cx.lineTo(x + 6 + i * 10, y + 48); cx.stroke(); }
+      cx.fillStyle = '#4a3018'; for (const px of [10, 36, 62]) cx.fillRect(x + px, y + 48, 6, 10);
+    } else if (b.kind === '노포') { box(-30, -8, 60, 30, wood); tri(-34, -26, 68, 18, roof); cx.fillStyle = '#3a2a1a'; cx.fillRect(X - 10, Y + 6, 20, 16); } // 공방: 넓은 창고
+    else { box(-26, -6, 52, 28, stone); tri(-30, -26, 60, 20, roof); cx.fillStyle = '#3a2a1a'; cx.fillRect(X - 6, Y + 8, 12, 14); line([X + 22, Y - 6, X + 22, Y - 32], 2, '#ddd'); cx.fillStyle = team; cx.fillRect(X + 23, Y - 32, 12, 8); } // 양성소: 집 + 깃발
+    if (b.type) shape(U[b.type], X - 20, Y + 10, team, 0.8); // 나오는 유닛을 앞에
+  } else if (b.kind === '농장') {
+    cx.fillStyle = '#6f8a2a'; cx.fillRect(x + 6, y + 10, BS - 12, BS - 20);
+    for (let i = 0; i < 6; i++) line([x + 10, y + 16 + i * 9, x + BS - 10, y + 16 + i * 9], 3, '#9a7a3a');
+    box(14, -30, 18, 16, wood); tri(12, -42, 22, 12, roof);
+  } else if (c.cat === 'lib') { // 연구: 기둥 셋 + 지붕 + 책
+    box(-28, 14, 56, 8, stone); tri(-30, -30, 60, 14, stone);
+    for (const px of [-22, -4, 14]) box(px, -16, 8, 30, '#ddd');
+    cx.fillStyle = '#8a5a2a'; cx.fillRect(X - 8, Y + 24, 16, 8);
+  } else if (c.cap) { // 금고 · 은행 · 증권거래소: 금 기둥 건물 + 동전
+    box(-28, -14, 56, 36, '#d8c890'); tri(-30, -30, 60, 16, '#a88a3a');
+    cx.fillStyle = '#ffd34a'; cx.beginPath(); cx.arc(X, Y + 4, 10, 0, 7); cx.fill(); cx.fillStyle = '#7a5a10'; cx.font = 'bold 13px sans-serif'; cx.textAlign = 'center'; cx.fillText('$', X, Y + 9);
+  } else if (b.kind === '무역항') { // 닻
+    box(-28, -10, 56, 32, '#5a7a9a'); cx.strokeStyle = '#fff'; cx.lineWidth = 3; cx.beginPath(); cx.arc(X, Y + 2, 11, 0.2, Math.PI - 0.2); cx.stroke(); cx.lineWidth = 1;
+    line([X, Y - 16, X, Y + 13], 3); line([X - 7, Y - 10, X + 7, Y - 10], 3);
+  } else if (b.kind === '관청') { box(-26, -6, 52, 28, stone); cx.fillStyle = roof; cx.beginPath(); cx.arc(X, Y - 6, 18, Math.PI, 0); cx.fill(); line([X, Y - 24, X, Y - 34], 2); } // 둥근 지붕
+  else if (b.kind === '곡창') { for (const px of [-20, 4]) { box(px, -14, 16, 36, '#c8b070'); cx.fillStyle = '#8a6a2a'; cx.beginPath(); cx.arc(X + px + 8, Y - 14, 8, Math.PI, 0); cx.fill(); } } // 사일로 둘
+  else if (c.cat === 'watch') { box(-10, -24, 20, 46, stone); for (const px of [-12, -4, 4]) box(px, -32, 6, 8, stone); }
+  else if (c.cat === 'landmark') { // 랜드마크: 금빛 받침 + 종류별 생김새
+    cx.fillStyle = '#6a5520'; cx.fillRect(x + 4, y + 4, BS - 8, BS - 8);
+    const k = c.kind;
+    if (/^연구/.test(k)) { box(-24, -4, 48, 26, '#e8dcc0'); cx.fillStyle = '#d0b050'; cx.beginPath(); cx.arc(X, Y - 4, 18, Math.PI, 0); cx.fill(); }
+    else if (/^타워/.test(k)) { box(-12, -30, 24, 52, '#a8a090'); for (const px of [-14, -5, 4]) box(px, -38, 7, 8, '#a8a090'); }
+    else if (/^골드/.test(k)) { for (let i = 0; i < 4; i++) { cx.fillStyle = '#ffd34a'; cx.beginPath(); cx.ellipse(X, Y + 16 - i * 9, 18, 6, 0, 0, 7); cx.fill(); cx.strokeStyle = '#7a5a10'; cx.stroke(); } }
+    else if (/^인첸트/.test(k)) { cx.fillStyle = '#ffd34a'; cx.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 10 : 26, a = i * Math.PI / 5 - Math.PI / 2; cx.lineTo(X + Math.cos(a) * r, Y + Math.sin(a) * r); } cx.fill(); }
+    else if (/^주변/.test(k)) { box(-14, -10, 28, 32, '#e8dcc0'); cx.strokeStyle = '#7fffd0'; cx.lineWidth = 2; cx.beginPath(); cx.arc(X, Y, 30, 0, 7); cx.stroke(); cx.lineWidth = 1; }
+    else { cx.fillStyle = '#e0c060'; cx.beginPath(); cx.moveTo(X - 30, Y + 24); cx.lineTo(X, Y - 30); cx.lineTo(X + 30, Y + 24); cx.fill(); cx.strokeStyle = '#7a5a10'; cx.stroke(); } // 상시: 피라미드
+    cx.strokeStyle = '#ffd34a'; cx.lineWidth = 3; cx.strokeRect(x + 4, y + 4, BS - 8, BS - 8); cx.lineWidth = 1;
+  } else box(-24, -16, 48, 38, stone);
+  if (b.lv > 1) { cx.fillStyle = '#ffd34a'; cx.font = 'bold 12px sans-serif'; cx.textAlign = 'right'; cx.fillText('Lv' + b.lv, x + BS - 4, y + 14); cx.textAlign = 'left'; }
+}
+// 도시: 성벽(톱니) + 가운데 큰 성
+function cityArt(s, p) {
+  const team = SIDE_COL[s.i], wall = '#a8a090';
+  cx.fillStyle = wall; cx.fillRect(p.x - 80, p.y - 70, 160, 140); cx.strokeStyle = '#555'; cx.strokeRect(p.x - 80, p.y - 70, 160, 140);
+  cx.fillStyle = '#8a8070'; for (let i = 0; i < 9; i++) cx.fillRect(p.x - 80 + i * 19, p.y - 80, 10, 10);
+  for (const [dx, dy] of [[-80, -70], [80, -70], [-80, 70], [80, 70]]) { cx.fillStyle = wall; cx.beginPath(); cx.arc(p.x + dx, p.y + dy, 16, 0, 7); cx.fill(); cx.strokeStyle = '#555'; cx.stroke(); }
+  cx.fillStyle = '#d8d0c0'; cx.fillRect(p.x - 36, p.y - 40, 72, 70); cx.fillStyle = team; cx.beginPath(); cx.moveTo(p.x - 44, p.y - 40); cx.lineTo(p.x, p.y - 78); cx.lineTo(p.x + 44, p.y - 40); cx.fill();
+  cx.fillStyle = '#3a2a1a'; cx.beginPath(); cx.arc(p.x, p.y + 30, 14, Math.PI, 0); cx.fill(); cx.fillRect(p.x - 14, p.y + 30, 28, 0.1);
+}
+// 유닛이 지금 받는 버프(다 지은 랜드마크 · 둘레 효과) — 이름과 함께
+function buffsOf(u) {
+  const s = G.sides[u.side], d = U[u.type], p = unitWorld(u), out = [], pc = m => Math.round((m - 1) * 100);
+  for (const b of s.bld) {
+    if (!b.done || b.cat !== 'landmark') continue;
+    const c = BUILD[b.kind], x = c.fx, at = { x: b.wx + BS / 2, y: b.wy + BS / 2 }, nm = c.name || b.kind;
+    for (const a of x.atk || []) if (matchF(d, a.f)) out.push(`${nm} 공격 +${pc(a.m)}%`);
+    if (x.steal && matchF(d, x.steal.f)) out.push(`${nm} 흡혈 ${Math.round(x.steal.r * 100)}%`);
+    if (x.speed && !d.air && !d.ship) out.push(`${nm} 이동 +${pc(x.speed)}%`);
+    if (x.landing && u.landed) out.push(`${nm} 상륙 회복`);
+    for (const a of x.aura || []) {
+      if (a.tower || !near(at, p, a.r)) continue;
+      if (a.atk && matchF(d, a.atk.f)) out.push(`${nm} 둘레 공격 +${pc(a.atk.m)}%`);
+      if (a.heal && (!a.f || matchF(d, a.f))) out.push(`${nm} 둘레 초당 회복 ${a.heal}`);
+    }
+  }
+  return out;
+}
+// 이 유닛의 공격이 잘 듣는 상대 · 이 유닛이 아픈 공격(ARM 표에서 1.5 이상 / 0.6 이하)
+function matchTxt(d) {
+  const arms = ARM_TYPES, good = arms.filter(a => ARM[d.atk][a] >= 1.5), bad = arms.filter(a => ARM[d.atk][a] <= 0.6);
+  const hurt = ATK_TYPES.filter(k => ARM[k][d.arm] >= 1.5), safe = ATK_TYPES.filter(k => ARM[k][d.arm] <= 0.6);
+  const vs = d.vs ? Object.entries(d.vs).map(([k, m]) => `${{ cav: '기병', air: '공중', ship: '배', ranged: '원거리' }[k]} ×${m}`) : [];
+  return `<span style="color:#9f9">센 상대: ${[...good.map(a => KO[a]), ...vs].join(' · ') || '-'}</span> · <span style="color:#f99">약한 상대: ${bad.map(a => KO[a]).join(' · ') || '-'}</span><br>` +
+    `<span style="color:#f99">아픈 공격: ${hurt.map(k => KO[k]).join(' · ') || '-'}</span> · <span style="color:#9f9">버티는 공격: ${safe.map(k => KO[k]).join(' · ') || '-'}</span> <small>(상성표는 위 단추)</small>`;
+}
+// 상성표: 공격 타입 × 방어 타입 받는 피해 %
+function armTable() {
+  const arms = ARM_TYPES, col = v => v >= 1.5 ? '#7f7' : v >= 1 ? '#ddd' : v > 0.6 ? '#fc6' : '#f77';
+  const ex = k => [...new Set(Object.entries(U).filter(([, d]) => d.atk === k).map(([n]) => n))].slice(0, 3).join(' · ');
+  const ea = a => [...new Set(Object.entries(U).filter(([, d]) => d.arm === a).map(([n]) => n))].slice(0, 3).join(' · ');
+  return `<div style="background:#10141c;border:2px solid #8c7a45;padding:8px 16px;font-size:13px;max-width:1100px;max-height:700px;overflow:auto;box-sizing:border-box" data-a="armclose"><b style="font-size:17px;color:#e8d9a8">공격 · 방어 상성표</b> <small>(받는 피해 %, 누르면 닫힘)</small>
+    <table style="border-collapse:collapse;margin-top:8px"><tr><th style="padding:1px 7px">공격 ↓ / 방어 →</th>${arms.map(a => `<th style="padding:1px 7px">${KO[a]}<br><small style="font-weight:normal;color:#999">${a === 'fort' ? '건물 · 타워' : ea(a)}</small></th>`).join('')}</tr>
+    ${ATK_TYPES.map(k => `<tr><td style="padding:1px 7px;white-space:nowrap"><b>${KO[k]}</b> <small style="color:#999">${ex(k)}</small></td>${arms.map(a => `<td style="padding:1px 7px;text-align:center;color:${col(ARM[k][a])};font-size:14px">${Math.round(ARM[k][a] * 100)}%</td>`).join('')}</tr>`).join('')}</table>
+    <div style="margin-top:8px;color:#bbb;font-size:12px">중갑 = 판갑 · 장갑차 · 목조 = 배 · 공성 기계 · 항공기 · 강철 = 전차 · 군함 · 타워 공격은 무엇에나 100%<br>초록 = 잘 들음(150% 이상) · 빨강 = 거의 안 들음(60% 이하) · 이 밖에 창병은 기병에게 ×2.5, 대공은 공중에게 ×2.5, 기병은 원거리에게 ×1.8</div></div>`;
+}
+// ── 단축키 · 소리 · 알림 · 적 구성 · 유닛 나무 · 저장(12-09) ──
+const HOTKEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=']; // 명령 칸 12개(WASD 는 화면 이동이라 숫자 줄)
+const foeTxt = types => { const c = {}; for (const t of types) c[t] = (c[t] || 0) + 1; return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k} ${v}`).join(' · ') || '-'; };
+function saveGame() { try { localStorage.setItem('civwar-save', JSON.stringify({ g: packGame(G), seen: [...seen] })); notify('저장했습니다'); } catch (e) { notify('저장하지 못했습니다', true); } }
+function loadGame() {
+  let j = null; try { j = localStorage.getItem('civwar-save'); } catch (e) {}
+  if (!j) return notify('저장한 판이 없습니다', true);
+  const o = JSON.parse(j); G = unpackGame(o.g); seen.clear(); for (const x of o.seen) seen.add(x);
+  sel = null; placing = null; msgs.length = 0; hpWatch.clear(); lastTurn = G.turn; notify('불러왔습니다');
+}
+let AC = null; // 소리는 첫 클릭 뒤부터(브라우저 규칙)
+addEventListener('pointerdown', () => { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} });
+function beep(freq, dur = 0.12, type = 'sine', vol = 0.07, when = 0) {
+  if (!AC) return;
+  const o = AC.createOscillator(), gn = AC.createGain(), t = AC.currentTime + when;
+  o.type = type; o.frequency.value = freq; gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(gn).connect(AC.destination); o.start(t); o.stop(t + dur);
+}
+const pings = [], hpWatch = new Map(); let lastTurn = 1, lastHit = 0, lastRaid = 0;
+function watchAlerts(now) {
+  if (G.turn !== lastTurn) { lastTurn = G.turn; beep(784, 0.1); beep(1047, 0.18, 'sine', 0.07, 0.1); } // 턴 정산: 동전 소리
+  const mine = [...G.towers.filter(t => t.side === ME).map(t => [t.id, t.hp, towerPos(t)]), ...G.sides[ME].bld.filter(b => b.done).map(b => [b.id, b.hp, { x: b.wx + BS / 2, y: b.wy + BS / 2 }]), ['base', G.sides[ME].baseHp, BASE_POS[ME]]];
+  for (const [id, hp, p] of mine) {
+    const prev = hpWatch.get(id); hpWatch.set(id, hp);
+    if (prev === undefined || hp >= prev - 0.5 || pings.some(q => q.id === id)) continue;
+    pings.push({ id, x: p.x, y: p.y, t: now }); // 미니맵에 빨간 고리
+    if (now - lastHit > 6000) { lastHit = now; beep(196, 0.15, 'square', 0.05); beep(196, 0.15, 'square', 0.05, 0.2); notify(id === 'base' ? '도시가 공격받고 있습니다' : '우리 건물 · 타워가 공격받고 있습니다', true); }
+  }
+  while (pings.length && now - pings[0].t > 3000) pings.shift();
+  if (now - lastRaid > 12000 && G.units.some(u => u.side === AI && u.free)) { lastRaid = now; for (let i = 0; i < 3; i++) beep(i % 2 ? 330 : 440, 0.2, 'triangle', 0.08, i * 0.22); notify('적이 기지 안으로 들어왔습니다', true); }
+}
+// 유닛 나무: 갈래(줄) × 단계(칸). 금색 = 내 생산 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · 아래 작은 글씨 = 다음 갈래
+let treeTab = '검 · 창';
+function showTree(tab) { if (tab) treeTab = tab; $('armtab').innerHTML = unitTree(); $('armtab').style.display = 'flex'; }
+function unitTree() {
+  const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', shipA: '돌격함', shipB: '포격함', shipC: '특수함' };
+  const cell = (ln, t) => Object.entries(U).filter(([, d]) => d.line === ln && d.tier === t).map(([n, d]) => {
+    const lock = unitLock(s, n), has = mine.has(n);
+    return `<div style="margin:2px 0;padding:2px 4px;border:1px solid ${has ? '#ffd34a' : '#333'};background:#161b26"><b style="color:${has ? '#ffd34a' : lock ? '#777' : '#eee'}">${n}</b>${d.air ? ' ✈' : ''} <small style="color:#8ab">${KO[d.atk]}/${KO[d.arm]}</small>` +
+      (d.req ? `<br><small style="color:${d.req.every(r => s.techs.includes(r)) ? '#7a7' : '#c77'}">[${d.req.join(' · ')}]</small>` : '') + (d.next ? `<br><small style="color:#999">→ ${d.next.join(' · ')}</small>` : '') + '</div>';
+  }).join('');
+  const T = [0, 1, 2, 3, 4, 5, 6, 7, 8], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 배': ['siege', 'shipA', 'shipB', 'shipC'] };
+  const tabs = Object.keys(TABS).map(k => `<span onclick="event.stopPropagation();showTree('${k}')" style="cursor:pointer;margin-right:6px;padding:3px 12px;border:1px solid #8c7a45;border-radius:3px;font-size:13px;color:${k === treeTab ? '#10141c' : '#e8d9a8'};background:${k === treeTab ? '#e8d9a8' : '#1c2438'}">${k}</span>`).join('');
+  return `<div style="background:#10141c;border:2px solid #8c7a45;padding:10px 12px;font-size:11px;width:1270px;max-height:710px;overflow:auto;box-sizing:border-box"><b style="font-size:16px;color:#e8d9a8">유닛 나무</b> &nbsp;${tabs} <small>금색 = 지금 내 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · [ ] 필요 기술(빨강 = 아직 없음) · → 다음 갈래 · ✈ 공중 · 누르면 닫힘</small>
+    <table style="border-collapse:collapse;margin-top:6px;width:100%;table-layout:fixed"><tr><th style="width:46px"></th>${T.map(t => `<th style="color:#e8d9a8">${t}단계 <small>(${ERAS[TIER_ERA[t]]})</small></th>`).join('')}</tr>
+    ${TABS[treeTab].map(ln => `<tr style="border-top:1px solid #333"><td style="color:#e8d9a8;font-weight:bold">${LN[ln]}</td>${T.map(t => `<td style="vertical-align:top;padding:2px">${cell(ln, t)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function roundRect(x, y, w, h, r) { cx.beginPath(); cx.roundRect(x, y, w, h, r); }
+function ring(x, y, rx, ry) { cx.strokeStyle = '#3f3'; cx.lineWidth = 2; cx.beginPath(); cx.ellipse(x, y, rx, ry * 0.5 + 4, 0, 0, 7); cx.stroke(); cx.lineWidth = 1; }
+function hpBar(x, y, w, r, h = 3) {
+  cx.fillStyle = '#000'; cx.fillRect(x, y, w, h);
+  cx.fillStyle = r > 0.5 ? '#3f3' : r > 0.25 ? '#ec3' : '#e53'; cx.fillRect(x, y, w * Math.max(0, r), h);
+}
+
+// ── 미니맵 (누르면 그곳으로) ──
+const MS = Math.min(230 / W, 156 / H); // 미니맵 배율(지도 비율 그대로)
+function drawMini() {
+  mx.fillStyle = '#1e3318'; mx.fillRect(0, 0, 230, 156);
+  mx.fillStyle = '#10294d'; mx.fillRect(0, 0, 230, COAST * MS);
+  for (const r of SHALLOW) { mx.fillStyle = '#2b7a86'; mx.fillRect(r.x0 * MS, r.y0 * MS, (r.x1 - r.x0) * MS, (r.y1 - r.y0) * MS); }
+  mx.fillStyle = '#1d4f7a'; mx.fillRect((W / 2 - RIVER) * MS, COAST * MS, RIVER * 2 * MS, (H - COAST) * MS);
+  for (const [x0, y0, x1, y1] of REGIONS) { mx.fillStyle = '#8a7350'; mx.fillRect(x0 * MS, y0 * MS, (x1 - x0) * MS, (y1 - y0) * MS); mx.fillStyle = '#3a3a30'; mx.fillRect(x0 * MS + 2, y0 * MS + 2, (x1 - x0) * MS - 4, (y1 - y0) * MS - 4); }
+  for (const l of [1, 2]) { mx.fillStyle = '#7a6545'; mx.fillRect(LX0 * MS, (LY[l] - 30) * MS, (LX1 - LX0) * MS, 60 * MS); }
+  for (const b of G.beacons) { mx.fillStyle = b.owner < 0 ? '#aaa' : SIDE_COL[b.owner]; mx.fillRect((LX0 + b.x * PX) * MS - 2, LY[b.lane] * MS - 2, 4, 4); }
+  for (const s of G.sides) {
+    if (s.i === ME || seen.has('base')) { mx.fillStyle = SIDE_COL[s.i]; mx.fillRect(BASE_POS[s.i].x * MS - 5, BASE_POS[s.i].y * MS - 5, 10, 10); }
+    for (const b of s.bld) if (s.i === ME || seen.has(b.id)) { mx.fillStyle = SIDE_COL[s.i]; mx.fillRect(b.wx * MS, b.wy * MS, 4, 4); }
+  }
+  for (const u of G.units) { const p = unitWorld(u); if (u.side === ME || visible(p.x, p.y)) { mx.fillStyle = u.side ? '#f66' : '#6cf'; mx.fillRect(p.x * MS - 1, p.y * MS - 1, 2, 2); } }
+  for (const w of G.workers) if (w.side === ME) { mx.fillStyle = '#ff0'; mx.fillRect(w.x * MS - 1, w.y * MS - 1, 2, 2); }
+  for (const p of pings) if (Math.floor((performance.now() - p.t) / 250) % 2 === 0) { mx.strokeStyle = '#ff3030'; mx.lineWidth = 2; mx.beginPath(); mx.arc(p.x * MS, p.y * MS, 7, 0, 7); mx.stroke(); mx.lineWidth = 1; }
+  mx.strokeStyle = '#fff'; mx.strokeRect(cam.x * MS, cam.y * MS, VW * MS, VH * MS);
+}
+let miniDown = false;
+const miniGo = e => { const r = mini.getBoundingClientRect(); cam.x = (e.clientX - r.left) / r.width * 230 / MS - VW / 2; cam.y = (e.clientY - r.top) / r.height * 156 / MS - VH / 2; };
+mini.addEventListener('mousedown', e => { miniDown = true; miniGo(e); });
+addEventListener('mousemove', e => { if (miniDown) miniGo(e); });
+addEventListener('mouseup', () => { miniDown = false; });
+
+// ── 위 메뉴 줄 · 점수판 · 알림 ──
+function renderTop() {
+  const s = G.sides[ME];
+  set('topbar', `<span class="mb" data-a="new">메뉴 (새 판)</span><span class="mb" data-a="speed">속도 ×${speed}</span>
+    <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="grow"></span>
+    <div class="res"><span><i>금</i>${s.gold}</span><span><i>식량</i>${s.food}</span><span style="color:${popUsed(G, s) > popCap(s) ? '#ff4a3a' : 'inherit'}"><i>인구</i>${popUsed(G, s)}/${popCap(s)}</span></div>
+    <span class="up">유지비 없음</span>`);
+  const left = Math.max(0, Math.ceil(G.turnLen - G.t));
+  set('timebox', `<span>Time</span><span style="color:${left <= 5 ? '#ff4a3a' : '#ffcc00'}">00:00:${String(left).padStart(2, '0')}</span>`);
+}
+function renderBoard() {
+  const row = (s, nm) => `<tr><td style="color:${SIDE_COL[s.i]}">${nm}</td><td>${s.gold}</td><td>${s.food}</td><td>${s.last ? s.last.gi : 0}</td><td>${s.total}</td><td>${ERAS[s.era]} ${s.techs.length}</td></tr>`;
+  const own = [0, 0, 0]; for (const b of G.beacons) if (b.owner === ME) own[b.lane]++;
+  const sec = Math.floor((G.turn - 1) * G.turnLen + G.t), hms = `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  set('board', `<div class="ttl">문명대전 시험판 – 서쪽 왕국</div><table>
+    <tr><th>플레이어 이름</th><th>금</th><th>식량</th><th>최근수입</th><th>수입총계</th><th>테크</th></tr>
+    ${row(G.sides[0], '나')}${row(G.sides[1], '컴퓨터')}
+    <tr class="ex"><td>점령지</td><td colspan="5">해상 ${own[0]} · 중앙 ${own[1]} · 하단 ${own[2]}</td></tr>
+    <tr class="ex"><td>적 유닛(보이는 것)</td><td colspan="5">${foeTxt(G.units.filter(u => u.side === AI && (p => visible(p.x, p.y))(unitPos(u))).map(u => u.type))}</td></tr>
+    <tr class="ex"><td>적 생산(본 것)</td><td colspan="5">${foeTxt(G.sides[AI].bld.filter(b => b.type && seen.has(b.id)).map(b => b.type))}</td></tr>
+    <tr class="ex"><td>총 진행 시간</td><td colspan="2">${hms}</td><td colspan="2">현재 턴</td><td>${G.turn}</td></tr></table>`);
+}
+function renderMsgs() {
+  const now = performance.now();
+  set('msgs', msgs.filter(m => now - m.t < 8000).map(m => `<div class="${m.err ? 'err' : ''}" style="opacity:${now - m.t > 6500 ? 0.3 : 1}">${m.text}</div>`).join(''));
+}
+function set(id, html) { const e = $(id); if (e._h !== html) { e.innerHTML = html; e._h = html; } }
+
+// ── 콘솔: 선택한 것의 정보 + 명령 카드 ──
+const costTxt = c => `${c.g ? `금 ${c.g}` : ''}${c.f ? ` 식 ${c.f}` : ''}${c.pop ? ` 인 ${c.pop}` : ''}`;
+const unitTip = n => { const d = U[n]; return `공격 ${KO[d.atk]} · 방어 ${KO[d.arm]}<br>체력 ${d.hp} · 공격력 ${d.dmg} · 사거리 ${d.rng}<br>턴마다 ${d.n}기${d.cheap ? '<br>절약형: 약한 대신 올리는 값 25% 할인' : ''}${d.land ? `<br>상륙하면 ${d.land}` : ''}`; };
+const myWorkers = () => sel && sel.k === 'workers' ? sel.ids.map(id => G.workers.find(w => w.id === id)).filter(Boolean) : [];
+
+function commands() {
+  const s = G.sides[ME], cmds = [];
+  if (!sel) return cmds;
+  if (sel.k === 'workers') {
+    const w0 = myWorkers()[0], inv = w0?.inv, we = w0 ? w0.era : 0; // 발명가는 그 시대 랜드마크만, 일꾼은 그 시대까지의 건물만
+    for (const [k, c] of Object.entries(BUILD)) {
+      if ((c.cat === 'landmark') !== !!inv) continue;
+      if (inv ? c.era !== we : (c.era || 0) > we) continue;
+      if (c.cat === 'lib' && c.libEra < s.era) continue; // 지난 시대 연구 건물은 숨김
+      if (c.from) continue; // 은행 · 증권거래소는 새로 못 짓고 금고에서 바꿔 올림
+      const need = (c.req || []).filter(t => !s.techs.includes(t)), cost = buildCost(s, k);
+      const taken = c.cat === 'landmark' && G.marks[k] != null, building = c.cat === 'landmark' && s.bld.some(b => b.kind === k && !b.done);
+      const one = c.cap && s.bld.find(b => BUILD[b.kind].cap); // 이자 건물은 하나만 — 있으면 단추를 끔
+      const label = taken || one ? `✖ ${c.name}` : building ? `⌛ ${c.name}` : need.length ? `🔒 ${c.name}` : c.name;
+      cmds.push({ label, sub: costTxt({ ...c, ...cost }), ok: !taken && !one && !building && !need.length && s.gold >= cost.g && s.food >= cost.f, act: () => { placing = k; return null; },
+        tip: `<b>${c.name}</b>${c.kind ? ` <small>(${c.kind})</small>` : ''}<br>${c.desc}${taken ? `<br><br><b>이미 ${SIDE_NAME[G.marks[k]]}이 지음</b>` : ''}${one ? `<br><br><b>이자 건물은 하나만 — 이미 ${BUILD[one.kind].name}이 있음(그 건물에서 바꿔 올리기)</b>` : ''}${need.length ? `<br><br><b>기술 필요: ${need.join(' · ')}</b>` : ''}${c.cat === 'prod' ? `<br><br>${unitTip(k)}` : ''}<br><br>` +
+          (c.cat === 'landmark' ? `판 전체에 하나뿐 · 짓는 데 ${c.time}초. 상대가 먼저 완성하면 짓던 것은 자원을 돌려받고 취소됩니다` : '자리를 누르면 일꾼이 가서 짓습니다. 다른 일꾼을 오른쪽 클릭으로 붙이면 빨라지지만, 돕는 동안 금이 조금씩 더 나갑니다') });
+    }
+  } else if (sel.k === 'base' && sel.side === ME) {
+    const wk = WORKERS[s.era], iv = INVENTORS[s.era], e = ERA_UP[s.era];
+    cmds.push({ label: wk.name, sub: `금 ${wk.g}`, ok: s.gold >= wk.g, act: () => trainWorker(G, ME), tip: `<b>${wk.name}</b><br>랜드마크 말고 모든 건물을 짓습니다${wk.speed > 1 ? `<br>짓는 속도 ×${wk.speed}` : ''}` });
+    cmds.push({ label: iv.name, sub: `금 ${iv.g}`, ok: s.gold >= iv.g, act: () => trainWorker(G, ME, true), tip: `<b>${iv.name}</b><br>랜드마크만 짓습니다` });
+    for (let o = 0; o < s.era; o++) { // 지난 시대 발명가도 뽑을 수 있음 — 둘째 줄에
+      const v = INVENTORS[o], top = ERAS[o];
+      cmds[4 + o] = { label: v.name, sub: `금 ${v.g}`, ok: s.gold >= v.g, act: () => trainWorker(G, ME, true, o), tip: `<b>${v.name}</b><br>${top} 시대까지의 랜드마크만 짓습니다 · 값이 쌉니다` };
+    }
+    if (e) {
+      const err = canEraUp(G, ME);
+      cmds[3] = { label: s.eraUp ? `⌛ ${ERAS[s.era + 1]}` : `${ERAS[s.era + 1]} 시대로`, sub: `금 ${e.g} · ${e.turns}턴`, ok: !err, act: () => eraUp(G, ME),
+        tip: `<b>${ERAS[s.era + 1]} 시대로</b><br>${ERAS[s.era]} 기술을 ${e.needTechs}개 이상 익혀야 합니다(지금 ${eraTechs(s)}개)<br>${ERAS[s.era + 1]} 일꾼 · 발명가 · 건물 · 유닛이 열리고, 길 타워가 ${TOWER_ERA[s.era + 1].name}(으)로 바뀌며 도시 체력이 오릅니다${err ? `<br><br>${err}` : ''}` };
+    }
+  } else if (sel.k === 'bld' && sel.side === ME) {
+    const list = selBlds(), b = list[0];
+    if (!b) { sel = null; return cmds; }
+    const xN = list.length > 1 ? ` ×${list.length}` : '';
+    if (b.cat === 'prod' && b.done) {
+      const ons = list.filter(x => x.on && !x.up), offs = list.filter(x => !x.on);
+      if (ons.length) for (const n of U[b.type].next || []) { // 여럿이면 차례로, 돈이 모자라면 되는 만큼만
+        const c = upCost(b, n), lock = unitLock(s, n);
+        cmds.push({ label: `${lock ? '🔒' : '→'} ${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
+          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small><br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
+      }
+      const r = ons.reduce((a, x) => a + refund(s, x), 0), rc = offs.reduce((a, x) => a + reactivateCost(s, x), 0);
+      if (b.kind !== '갤리선') cmds[10] = { label: `길: ${LANES[b.lane]}${xN}`, sub: `→ ${LANES[b.lane === 1 ? 2 : 1]}(으)로`, ok: true, act: () => { const to = b.lane === 1 ? 2 : 1; for (const x of list) x.lane = to; return null; },
+        tip: `<b>유닛을 보낼 길</b><br>지금 ${LANES[b.lane]} 길로 보냅니다. 누르면 ${LANES[b.lane === 1 ? 2 : 1]} 길로 바꿉니다(다음 턴에 나오는 유닛부터)` };
+      cmds[11] = ons.length
+        ? { label: `끄기${ons.length > 1 ? ` ×${ons.length}` : ''}`, sub: `+금 ${r}`, ok: true, red: true, act: () => applyAll(ons, x => toggle(G, ME, x.id)), tip: `<b>건물 끄기</b><br>지은 값의 ${Math.round(s.fx.refund * 100)}%(${r})를 돌려받습니다. 유닛이 더 나오지 않습니다` }
+        : { label: `켜기${xN}`, sub: `금 ${rc}`, ok: s.gold >= reactivateCost(s, offs[0]), act: () => applyAll(offs, x => toggle(G, ME, x.id)), tip: `<b>건물 켜기</b><br>${rc}을 다시 냅니다${offs.length > 1 ? ' — 금이 모자라면 되는 만큼만' : ''}` };
+    }
+    const resEra = b.cat === 'lib' ? BUILD[b.kind].libEra : BUILD[b.kind].fx?.research; // 연구 건물 · 연구 랜드마크
+    if (resEra != null && b.done) for (const [k, t] of Object.entries(TECH)) { // 누르면 이 건물 줄에 예약(최대 5)
+      if (s.techs.includes(k) || t.era !== resEra) continue;
+      const err = canResearch(G, ME, k, b.id), queued = researching(s, k);
+      const opens = [...Object.values(BUILD).filter(c => (c.req || []).includes(k)).map(c => c.name), ...Object.keys(U).filter(n => (U[n].req || []).includes(k))];
+      cmds.push({ label: queued ? `⌛ ${k}` : k, sub: `금 ${t.g} · ${t.turns}턴`, ok: !err, act: () => research(G, ME, k, b.id),
+        tip: `<b>${k} 연구</b> <small>(${t.turns * G.turnLen}초)</small>${t.req.length ? `<br>먼저 익힐 기술: ${t.req.join(' · ')}` : ''}${opens.length ? `<br>여는 것: ${opens.join(' · ')}` : ''}<br>이 건물 예약 ${load(b)}/${RQ_MAX}${err ? `<br><br>${err}` : ''}` });
+    }
+    if (BUILD[b.kind].into && b.done) { // 이자 건물 바꿔 올리기: 금고 → 은행 → 증권거래소(플레이어마다 하나)
+      const to = BUILD[b.kind].into, n = BUILD[to], cost = buildCost(s, to);
+      const err = (n.era || 0) > s.era ? `${ERAS[n.era]} 시대가 필요함` : (n.req || []).filter(t => !s.techs.includes(t)).map(t => `기술 필요: ${t}`)[0];
+      cmds.push({ label: `${err ? '🔒' : '→'} ${n.name}`, sub: costTxt({ ...n, ...cost }), ok: !err && s.gold >= cost.g, act: () => convertUp(G, ME, b.id),
+        tip: `<b>${n.name}(으)로 올리기</b><br>${n.desc}<br>이자 건물은 플레이어마다 하나라, 새로 짓지 않고 바꿔 올립니다${err ? `<br><br>${err}` : ''}` });
+    }
+    if (BUILD[b.kind].lv && b.done) { // 건물 업그레이드: 한 단계 = 같은 건물 하나 더(자리만 아낌)
+      const lv = b.lv || 1, cost = buildCost(s, b.kind), c = BUILD[b.kind], err = lv >= maxLv(s) ? `${ERAS[s.era]} 시대엔 ${maxLv(s)}단계까지` : null;
+      cmds.push({ label: `업그레이드 ${lv}→${lv + 1}${xN}`, sub: costTxt({ ...c, ...cost }), ok: !err && s.gold >= cost.g && s.food >= cost.f && (!c.pop || popCap(s) - popUsed(G, s) >= c.pop), act: () => applyAll(list, x => levelUp(G, ME, x.id)),
+        tip: `<b>${c.name} 업그레이드</b><br>한 단계 = ${c.name} 하나를 더 지은 것과 같은 효과 · 값 · 인구(자리만 아낌)<br>${c.desc}${err ? `<br><br>${err}` : ''}` });
+    }
+    if (BUILD[b.kind].trade && b.done) {
+      const t = ECON.trade, nm = BUILD[b.kind].name;
+      if (BUILD[b.kind].trade === 'food') cmds.push({ label: '금→식량', sub: `${t.gold}→${t.food}`, ok: s.gold >= t.gold, act: () => trade(G, ME, 'food'), tip: `<b>${nm} 거래</b><br>금 ${t.gold}으로 식량 ${t.food}` });
+      else cmds.push({ label: '식량→금', sub: `${t.food}→${t.back}`, ok: s.food >= t.food, act: () => trade(G, ME, 'gold'), tip: `<b>${nm} 거래</b><br>식량 ${t.food}으로 금 ${t.back}` });
+    }
+  }
+  return cmds;
+}
+// 고른 건물들(더블클릭하면 같은 건물이 모두 골라짐)
+const selBlds = () => { const s = G.sides[sel.side]; return (sel.ids || [sel.id]).map(id => s.bld.find(b => b.id === id)).filter(Boolean); };
+// 여러 건물에 차례로 명령: 돈이 모자라면 되는 만큼만 하고 몇 채 됐는지 알린다
+function applyAll(list, fn) {
+  if (list.length === 1) return fn(list[0]);
+  let ok = 0, err = null;
+  for (const b of list) { const r = fn(b); if (r) err = err || r; else ok++; }
+  notify(`${list.length}채 중 ${ok}채 했습니다${err ? ` — 나머지: ${err}` : ''}`, ok < list.length);
+  return null;
+}
+let cmdList = [], page = 0, pageKey = '';
+function renderConsole() {
+  cmdList = commands();
+  const key = JSON.stringify(sel); if (key !== pageKey) { pageKey = key; page = 0; }
+  if (cmdList.length > 12) { // 12칸이 넘으면 넘겨 보기(마지막 칸)
+    const per = 11, pages = Math.ceil(cmdList.length / per); page %= pages;
+    cmdList = cmdList.slice(page * per, page * per + per);
+    cmdList[11] = { label: `▶ ${page + 1}/${pages}`, sub: '다음', ok: true, act: () => { page++; return null; }, tip: '<b>다음 목록</b>' };
+  }
+  let h = '';
+  for (let i = 0; i < 12; i++) {
+    const c = cmdList[i];
+    h += c ? `<div class="c ${c.ok ? '' : 'dis'} ${c.red ? 'red' : ''}" data-i="${i}" style="position:relative"><i style="position:absolute;left:3px;top:1px;font-size:9px;font-style:normal;color:#8c7a45">${HOTKEYS[i]}</i>${c.label}<small>${c.sub}</small></div>` : '<div class="c empty"></div>';
+  }
+  set('cmd', h);
+  set('info', infoHtml());
+}
+function infoHtml() {
+  const box = (ch, col, nm, lines, hp) => `<div id="portrait" style="background:${col}">${ch}</div><div class="body"><div class="nm">${nm}</div>${lines.map(l => `<div class="ln">${l}</div>`).join('')}${hp ? `<div class="hp">${hp}</div>` : ''}</div>`;
+  if (placing) return box('+', '#333', `${BUILD[placing].name} 지을 자리`, ['초록 칸을 눌러 짓습니다 · 오른쪽 클릭이나 Esc 로 그만두기', BUILD[placing].desc]);
+  if (!sel) return box('?', '#222', '', ['일꾼을 눌러(끌어서 여럿) 고르면 건물을 지을 수 있습니다', '본진을 누르면 일꾼을 뽑습니다', '화면 이동: 방향키 · WASD · 화면 가장자리 · 미니맵']);
+  if (sel.k === 'workers') {
+    const ws = myWorkers();
+    const nm = ws[0] ? workerKind(ws[0]).name : '일꾼';
+    return box(ws[0]?.inv ? '발' : '일', ws[0]?.inv ? '#7a3a9a' : '#8a7030', `${nm}${ws.length > 1 ? ` 외 ×${ws.length}` : ''}`,
+      [ws[0]?.inv ? '랜드마크만 짓습니다 · 오른쪽 클릭: 이동 · 짓는 랜드마크에 붙이기' : '오른쪽 클릭: 이동 · 짓는 건물에 붙이기(돕는 동안 금이 조금씩 나감)', ws[0]?.inv ? '' : `내 타워 · 도시를 오른쪽 클릭: 수리(체력 1당 금 ${REPAIR.gold})`, ws.some(w => w.fix) ? '수리 중' : ws.some(w => w.job) ? '짓는 중' : '쉬는 중']);
+  }
+  if (sel.k === 'base') {
+    const s = G.sides[sel.side];
+    return box('本', SIDE_COL[sel.side], `${ERAS[s.era]}도시${sel.side === ME ? '' : ' (컴퓨터)'}`,
+      sel.side === ME ? ['일꾼 · 발명가를 뽑고 시대를 올립니다', s.eraUp ? `${ERAS[s.era + 1]} 시대로 가는 중 · ${Math.ceil(s.eraUp.left)}초 남음` : ''] : [], `${Math.max(0, Math.round(s.baseHp))} / ${s.baseMax}`);
+  }
+  if (sel.k === 'bld') {
+    const list = selBlds(), b = list[0];
+    if (!b) return box('?', '#222', '사라진 건물', []);
+    const c = BUILD[b.kind], who = sel.side === ME ? '' : ' (컴퓨터)', hpTxt = `${Math.round(b.hp)} / ${b.max}`;
+    if (list.length > 1) return box((b.type || c.name)[0], SIDE_COL[sel.side], `${b.type ? `${b.type} — ` : ''}${c.name} ×${list.length}`,
+      [`같은 건물 ${list.length}채를 함께 골랐습니다(더블클릭)`, b.type ? `켜짐 ${list.filter(x => x.on).length} · 꺼짐 ${list.filter(x => !x.on).length}` : '', '명령은 차례로 — 금이 모자라면 되는 만큼만']);
+    if (!b.done) return box(c.name[0], '#555', `${c.name}${who}`, [`짓는 중 ${Math.floor(b.prog * 100)}%`, `일꾼 ${b.auto ? '-' : b.crew.length}명`]);
+    if (resEraOf(b) != null) { // 연구 건물 · 연구 랜드마크(대도서관 등): 진행률 · 예약 줄
+      const s = G.sides[sel.side], r = b.cur;
+      const bar = r ? `<span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - r.left / r.total) * 160)}px;background:#ffcc00"></span></span>` : '';
+      return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}`, sel.side === ME
+        ? [b.cat === 'landmark' ? `랜드마크 · ${c.kind} — ${c.desc}` : '', r ? `연구 중: <b>${r.key}</b> ${bar} ${Math.round((1 - r.left / r.total) * 100)}% · ${Math.ceil(r.left)}초 남음` : '연구 중인 기술 없음',
+          `예약: ${(b.rq || []).join(' → ') || '없음'} (${load(b)}/${RQ_MAX})`, `익힌 ${ERAS[resEraOf(b)]} 기술: ${s.techs.filter(t => TECH[t].era === resEraOf(b)).join(' · ') || '없음'}`]
+        : [c.desc], hpTxt);
+    }
+    if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt);
+    const d = U[b.type], up = b.up && `<b>${b.up.to}</b>(으)로 올리는 중 <span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - b.up.left / b.up.total) * 160)}px;background:#ffcc00"></span></span> ${Math.ceil(b.up.left)}초 남음`;
+    return box(b.type[0], b.on ? SIDE_COL[sel.side] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `공격 <b>${KO[d.atk]}</b> · 방어 <b>${KO[d.arm]}</b>`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt);
+  }
+  if (sel.k === 'unit') {
+    const u = G.units.find(u => u.id === sel.id); if (!u) { sel = null; return infoHtml(); }
+    const d = U[u.type], bf = buffsOf(u);
+    return box(u.type[0], SIDE_COL[u.side], u.type, [`공격 <b>${KO[d.atk]} ${d.dmg}</b> · 방어 <b>${KO[d.arm]} ${d.av}</b> · 사거리 <b>${d.rng}</b> · 이동 <b>${d.spd}</b>`, matchTxt(d),
+      u.side === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`);
+  }
+  if (sel.k === 'tower') {
+    const t = G.towers.find(t => t.id === sel.id); if (!t) { sel = null; return infoHtml(); }
+    const nm = t.wall ? '성벽 타워' : t.built ? '망루' : t.lane === 0 ? '포탑' : TOWER_ERA[G.sides[t.side].era].name;
+    return box('塔', SIDE_COL[t.side], nm, [`공격 <b>${t.dmg * TOWER_DMG_MULT}</b>(무엇에나 100%) · 방어 <b>요새 ${t.av}</b> · 원거리 유닛을 먼저 노림`, t.built ? '시대가 올라가도 그대로' : '시대를 따라 같은 자리에서 자동으로 강해짐', t.side === ME ? `일꾼을 고르고 오른쪽 클릭하면 수리(체력 1당 금 ${REPAIR.gold})` : ''], `${Math.round(t.hp)} / ${t.max}`);
+  }
+  return '';
+}
+
+// ── 입력 ──
+function pick(wp) {
+  for (const w of G.workers) if (w.side === ME && Math.hypot(w.x - wp.x, w.y - wp.y) < 14) return { k: 'workers', ids: [w.id] };
+  for (const u of G.units) { const p = unitPos(u); if ((u.side === ME || visible(p.x, p.y)) && Math.hypot(p.x - wp.x, p.y - wp.y) < 13) return { k: 'unit', id: u.id }; }
+  for (const s of G.sides) for (const b of s.bld) if ((s.i === ME || seen.has(b.id)) && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS) return { k: 'bld', side: s.i, id: b.id };
+  for (const t of G.towers) { const p = towerPos(t); if ((t.side === ME || visible(p.x, p.y)) && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30) return { k: 'tower', id: t.id }; }
+  for (const s of [0, 1]) { const p = BASE_POS[s]; if ((s === ME || seen.has('base')) && Math.abs(p.x - wp.x) < 80 && Math.abs(p.y - wp.y) < 80) return { k: 'base', side: s }; }
+  return null;
+}
+cv.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const p = toCanvas(e);
+  if (placing) { // 자리 정하기: 고른 일꾼 가운데 첫 번째가 가서 짓는다
+    const wp = snap(toWorld(p)), w = myWorkers()[0];
+    const r = w ? startBuild(G, ME, placing, wp.x, wp.y, w.id) : '일꾼을 먼저 고르세요';
+    if (typeof r === 'string') notify(r, true); else if (!e.shiftKey) placing = null;
+    renderConsole(); return;
+  }
+  drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+});
+addEventListener('mousemove', e => {
+  const r = $('stage').getBoundingClientRect(), p = toCanvas(e);
+  mouse.sx = (e.clientX - r.left) / r.width * 1280; mouse.sy = (e.clientY - r.top) / r.height * 720; // 무대 좌표: 가장자리 이동
+  mouse.in = mouse.sx >= 0 && mouse.sx <= 1280 && mouse.sy >= 0 && mouse.sy <= 720;
+  mouse.x = p.x; mouse.y = p.y;                                                                     // 전장 좌표: 짓기 미리 보기
+  if (drag) { drag.x1 = p.x; drag.y1 = p.y; }
+});
+addEventListener('mouseup', e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (Math.abs(d.x1 - d.x0) < 6 && Math.abs(d.y1 - d.y0) < 6) sel = pick(toWorld({ x: d.x1, y: d.y1 }));
+  else { // 끌어서 고르기는 일꾼만
+    const a = toWorld({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1) }), b = toWorld({ x: Math.max(d.x0, d.x1), y: Math.max(d.y0, d.y1) });
+    const ids = G.workers.filter(w => w.side === ME && w.x >= a.x && w.x <= b.x && w.y >= a.y && w.y <= b.y).map(w => w.id);
+    sel = ids.length ? { k: 'workers', ids } : null;
+  }
+  renderConsole();
+});
+// 더블클릭: 내 같은 건물을 모두 고른다(생산 건물은 지금 내는 유닛까지 같은 것)
+cv.addEventListener('dblclick', e => {
+  const p = pick(toWorld(toCanvas(e)));
+  if (!p || p.k !== 'bld' || p.side !== ME) return;
+  const s = G.sides[ME], b = s.bld.find(x => x.id === p.id);
+  if (!b || !b.done) return;
+  const ids = s.bld.filter(x => x.done && x.kind === b.kind && x.type === b.type).map(x => x.id);
+  sel = { k: 'bld', side: ME, id: b.id, ids };
+  renderConsole();
+});
+cv.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (placing) { placing = null; renderConsole(); return; }
+  const ws = myWorkers(); if (!ws.length) return;
+  const wp = toWorld(toCanvas(e));
+  const b = G.sides[ME].bld.find(b => !b.done && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS);
+  // 내 타워 · 다 지은 건물 · 도시를 오른쪽 클릭하면 수리
+  const t = G.towers.find(t => { const p = towerPos(t); return t.side === ME && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30; });
+  const db = G.sides[ME].bld.find(x => x.done && x.hp < x.max && wp.x >= x.wx && wp.x <= x.wx + BS && wp.y >= x.wy && wp.y <= x.wy + BS);
+  const bp = BASE_POS[ME], fix = t ? { k: 'tower', id: t.id } : db ? { k: 'bld', id: db.id } : Math.abs(bp.x - wp.x) < 80 && Math.abs(bp.y - wp.y) < 80 ? { k: 'base' } : null;
+  ws.forEach((w, i) => {
+    if (fix) { const err = repair(G, ME, w.id, fix); if (err) notify(err, true); }
+    else if (b) { const err = helpBuild(G, ME, w.id, b.id); if (err) notify(err, true); }
+    else moveWorker(G, ME, w.id, wp.x + (i % 3) * 20, wp.y + Math.floor(i / 3) * 20);
+  });
+  renderConsole();
+});
+addEventListener('keydown', e => { const hk = HOTKEYS.indexOf(e.key); if (hk >= 0) $('cmd').querySelector(`[data-i="${hk}"]`)?.click(); if (e.key === ' ') { paused = !paused; e.preventDefault(); } keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (e.key === 'Escape') { placing = null; renderConsole(); } });
+addEventListener('keyup', e => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+$('stage').addEventListener('mouseleave', () => { mouse.in = false; });
+$('cmd').addEventListener('click', e => {
+  const el = e.target.closest('[data-i]'); if (!el) return;
+  const c = cmdList[+el.dataset.i]; if (!c || !c.ok) return;
+  const err = c.act(); if (err) notify(err, true);
+  renderConsole();
+});
+$('cmd').addEventListener('mouseover', e => {
+  const el = e.target.closest('[data-i]'), c = el && cmdList[+el.dataset.i];
+  $('tip').style.display = c ? 'block' : 'none'; if (c) $('tip').innerHTML = `${c.tip}<br><br>${c.sub}`;
+});
+$('cmd').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
+$('topbar').addEventListener('click', e => {
+  const a = e.target.closest('[data-a]'); if (!a) return;
+  if (a.dataset.a === 'speed') speed = speed === 4 ? 1 : speed * 2;
+  if (a.dataset.a === 'pause') paused = !paused;
+  if (a.dataset.a === 'tree') showTree();
+  if (a.dataset.a === 'save') saveGame();
+  if (a.dataset.a === 'load') loadGame();
+  if (a.dataset.a === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
+  if (a.dataset.a === 'new') { G = newGame(); sel = null; placing = null; paused = false; msgs.length = 0; seen.clear(); }
+});
+
+// 확인용: ?demo=N 양쪽 다 컴퓨터로 N턴 미리 · &cam=x,y 화면 위치 · &sel=w 일꾼 고르기(u: 버프 많은 내 유닛) · &place=전사 짓기 자리 보기 · &arm=1 상성표
+const q = new URLSearchParams(location.search), demo = +q.get('demo');
+for (let i = 0; i < demo * 600 && !G.over; i++) { step(G, 0.05); if (i % 40 === 0) { aiThink(G, ME); aiThink(G, AI); } }
+if (q.get('cam')) [cam.x, cam.y] = q.get('cam').split(',').map(Number);
+if (q.get('sel') === 'b') sel = { k: 'base', side: ME };
+if (q.get('sel') === 'w') sel = { k: 'workers', ids: G.workers.filter(w => w.side === ME).map(w => w.id) };
+if (q.get('place')) { placing = q.get('place'); mouse.in = true; mouse.x = 300; mouse.y = 300; }
+if (q.get('sel') === 'u') { const u = G.units.filter(u => u.side === ME).sort((a, b) => buffsOf(b).length - buffsOf(a).length)[0]; if (u) { sel = { k: 'unit', id: u.id }; const p = unitPos(u); cam.x = Math.max(0, p.x - 640); cam.y = Math.max(0, p.y - 256); } }
+if (q.get('tree')) { showTree(q.get('tree') && q.get('tree') !== '1' ? q.get('tree') : null); }
+if (q.get('arm')) { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
+setInterval(renderConsole, 250);
+renderConsole();
+requestAnimationFrame(loop);
