@@ -197,7 +197,7 @@ function placeOk(g, si, kind, wx, wy) {
     const land = (si ? wx >= LX1 && wx + BS <= W : wx >= 0 && wx + BS <= LX0) && wy >= COAST && wy + BS <= H - 20;
     if (c.coast ? !sea : !sea && !land) return c.coast ? '부두는 내 쪽 얕은 바다에만' : '내 기지 땅이나 얕은 바다에만';
     const bp = BASE_POS[si];
-    if (Math.abs(wx + BS / 2 - bp.x) < 120 && Math.abs(wy + BS / 2 - bp.y) < 120) return '본진과 겹침';
+    if (Math.abs(wx + BS / 2 - bp.x) < 180 && Math.abs(wy + BS / 2 - bp.y) < 170) return '본진과 겹침'; // 도시 그림 크기만큼(12-10)
   }
   for (const s2 of g.sides) for (const b of s2.bld) if (overlap(b, wx, wy)) return '다른 건물과 겹침';
   return null;

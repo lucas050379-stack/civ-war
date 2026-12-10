@@ -1,0 +1,50 @@
+# 문명대전 시험판을 GitHub Pages 에 올린다 — 빌드 없는 정적 웹이라 검사만 하고 그대로 올림(꼼지락과 같은 방식, 12-10).
+# main 에 푸시하면 돌고, Actions 화면에서 손으로도 돌릴 수 있다.
+name: civ-war-pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: civ-war-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # 규칙 검사 + 컴퓨터끼리 10판(tools/check.js) — 실패하면 배포하지 않음
+      - name: Check rules
+        run: node tools/check.js > check.txt; tail -3 check.txt   # 파이프를 쓰면 검사 실패가 묻혀서 파일로
+
+      # 게임에 필요한 것만: 화면 · 데이터 · 그림(도구 · 문서는 빼고)
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp index.html data.js sim.js ui.js _site/
+          cp -r art _site/
+          touch _site/.nojekyll
+          du -sh _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

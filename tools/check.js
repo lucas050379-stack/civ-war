@@ -36,7 +36,7 @@ assert(placeOk(g, 0, '망루', 1700, LY[1] - 40));         // 상대 쪽 절반
 // 일꾼이 걸어가서 짓는다. 일꾼이 없으면 안 지어짐. 둘이 지으면 더 빠르고, 돕는 동안 조금씩 돈이 나감
 const [w1, w2] = g.workers.filter(w => w.side === 0);
 const gold0 = g.sides[0].gold;
-const bid = startBuild(g, 0, '전사', 120, 1400, w1.id);
+const bid = startBuild(g, 0, '전사', 40, 1400, w1.id);
 assert.equal(typeof bid, 'number');
 assert.equal(helpBuild(g, 0, w2.id, bid), null);
 assert.equal(g.sides[0].gold, gold0 - BUILD.전사.g, '붙을 때는 돕는 값이 안 나감');
