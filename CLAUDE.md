@@ -24,6 +24,8 @@
 | `sim.js` | 규칙: 지도 좌표 · 일꾼 짓기(자유 배치 · 돕기 10%) · 턴 정산 · 자동 생산 · 전투(길마다 1차원) · 비콘 · 상륙 · 끄기/켜기 · 컴퓨터(aiThink: 성향 물량 · 테크 · 이자 중 하나, 일꾼 · 발명가로 지음(aiWorker). 적 공중이 뜨면 대공 수단부터 · 랜드마크는 시대마다 하나쯤. 순서: 경제 건물(곡창 · 무역항 · 관청 · 이자) → 뒤처진 유닛 올리기 → 연구 → 시대 → 생산 늘리기) · 저장 `packGame` / `unpackGame` |
 | `ui.js` | 워크3 짜임: 위에서 본 큰 지도 · 화면 이동(방향키 · WASD · 가장자리 · 미니맵) · 일꾼 고르기(끌기)/짓기/오른쪽 클릭 · 전장의 안개 · 점수판 · 콘솔. 위 막대: 상성표 · 유닛 나무 · 저장 · 불러오기. 명령 칸 단축키 1~9 · 0 · - · = , 스페이스 = 멈춤. 소리 · 미니맵 알림은 `watchAlerts`. 그림 뽑기 전 임시 그림은 `shape`(유닛) · `bldArt`(건물) · `cityArt`(도시). 확인용 `?demo=N&cam=x,y&sel=w&place=전사&arm=1&tree=1` |
 | `tools/check.js` | `node tools/check.js` — 규칙 검사 + 컴퓨터끼리 10판 |
+| `manifest.webmanifest` · `sw.js` · `art/icon-*.png` | PWA(12-10): 뼈대는 네트워크 우선 · 그림은 저장본 우선 · 깔리면 files.txt(Actions 가 만듦)로 그림 전부 받아 둠. 배포는 `.github/workflows/pages.yml`(main 푸시 → check.js → Pages) |
+| 시작 화면 | index.html `#title` · ui.js `showTitle` · `newMatch`. 확인용 주소(?demo · ?nomenu)는 메뉴 없이 시작 |
 | `art/tex_*.png` | 땅 텍스처 8종(풀 · 흙 · 바위 · 돌 · 물 · 모래 · 자갈길 · 동굴 바위) — 몬스터 오픈월드에서 복사(12-09). 비교 그림은 `_source/civ-war/art/_compare` |
 | `art/sprites/*.webp` | 생성 그림 게임판(12-10): u_유닛 · w_일꾼 · b_건물(생산은 b_<갈래>_<시대>) · m_랜드마크 · beacon_n/0/1. `*_r` = 동쪽 빨강판. 원본은 `_source/civ-war`, 만들기는 `tools/export_sprites.py`(sprite-gen 가상환경 파이썬). 그리기는 ui.js `spr` · `drawSpr`, 없으면 임시 도형 |
 | `art/fx/*.webp` · `art/sprites/d_*.webp` | 몬스터 오픈월드에서 빌려 온 8칸 이펙트 줄(폭발 · 베기 · 타격 · 불 · 먼지 · 불꽃 · 연기)과 바닥 장식(나무 · 바위) — export_sprites.py 끝부분. 이펙트는 ui.js `fxAdd` · `drawFx`, 장식 자리는 `DECO`, 유닛 움직임은 `drawUnit` |
