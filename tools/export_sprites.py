@@ -144,3 +144,9 @@ for n, size in (('oak', 240), ('pine', 240), ('hedge', 140), ('cut_tree', 160), 
     save(im, f'{OUT}/d_{n}.webp')
 for n in ('explosion', 'hit_slash', 'hit_normal', 'hit_fire', 'hit_rock', 'hit_steel', 'hit_smog'):
     save(Image.open(f'{MO}/fx/{n}.png').convert('RGBA'), f'C:/dev/civ-war/art/fx/{n}.webp')
+
+# 비행장(공중 갈래, 12-10): 그림이 아직 없어서 같은 시대 공방 그림을 빌려 씀 — shortcut: 비행장 그림을 뽑으면 _source/civ-war/buildings/prod/air_2 · air_3 으로 넣고 이 줄을 지움
+import shutil
+for e in (2, 3):
+    for s in ('', '_r'):
+        if not os.path.exists(f'{SRC}/buildings/prod/air_{e}.png'): shutil.copyfile(f'{OUT}/b_siege_{e}{s}.webp', f'{OUT}/b_air_{e}{s}.webp')

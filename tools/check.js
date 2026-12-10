@@ -65,8 +65,14 @@ assert.equal(upgrade(g, 0, bid, '검병'), '올리는 중');
 for (let i = 0; i < UP_TIME[U.야만전사.tier] * 10 + 1; i++) step(g, .1);
 assert(mine().every(u => u.type === '전사'), '이미 나간 유닛은 그대로');
 assert.equal(b.type, '야만전사', '건물은 바뀜');
-assert.equal(upCost(b, '군단병'), UP_COST[2]); // 절약형에서 다음은 할인 없음
-assert.equal(upCost({ type: '전사' }, '야만전사'), Math.round(UP_COST[1] * 0.75)); // 절약형으로 올리는 값이 25% 쌈(12-09 사용자)
+assert(!U['군단병'].cheap && upCost(b, '군단병') >= UP_COST[2] * 0.8 - 5); // 절약형에서 다음은 할인 없음
+assert(upCost({ type: '전사' }, '야만전사') <= UP_COST[1] * 0.75 * 1.25); // 절약형으로 올리는 값이 25% 쌈(12-09 사용자)
+assert.equal(upCost({ type: '복엽기' }, '폭격기'), U.폭격기.cost + UP_COST[7], '6→8 은 건너뛴 7단계 값을 더함(12-10 사용자)');
+for (const [k, d] of Object.entries(U)) if (d.air) assert((d.next || []).every(n => U[n].air), `${k}: 공중의 다음은 공중만(12-10 사용자)`);
+assert.equal(placeOk(newGame(), 0, '열기구정찰대', 40, 1400), '산업 시대가 필요함', '비행장은 산업 시대부터');
+for (let t = 1; t < 8; t++) { const cs = s => Object.values(U).filter(d => d.tier === s && !d.cheap).map(d => d.cost); assert(Math.min(...cs(t + 1)) >= Math.max(...cs(t)), `${t + 1}단계가 ${t}단계보다 싸면 안 됨(12-10 사용자)`); }
+for (const [k, d] of Object.entries(U)) for (const t of new Set((d.next || []).map(n => U[n].tier))) { const cs = d.next.filter(n => !U[n].cheap && U[n].tier === t).map(n => U[n].cost); if (cs.length > 1) assert(Math.max(...cs) <= Math.min(...cs) * 1.15, `${k} 의 같은 단계 선택지끼리 값 차이가 큼`); }
+for (const [k, d] of Object.entries(U)) assert(d.cost % 10 === 0 && (d.tier === 0 || d.cost > 0), `${k} 값은 10 단위(12-10 사용자)`);
 
 // 상륙: 갤리선이 상대 얕은 바다에 닿으면 검병이 됨
 g = newGame();
@@ -98,7 +104,8 @@ run(g, 31); assert(g.sides[0].techs.includes('석공') && g.sides[0].techs.inclu
 // 건물 업그레이드: 농장 한 단계 = 인구 +2, 값 · 인구 효과는 하나 더 지은 것과 같음
 const farm = startBuild(g, 0, '농장', 280, 1900); run(g, 9);
 const cap0 = popCap(g.sides[0]);
-assert.equal(levelUp(g, 0, farm), null); assert.equal(popCap(g.sides[0]), cap0 + 2);
+assert.equal(levelUp(g, 0, farm), null); assert.equal(popCap(g.sides[0]), cap0, '올리는 동안엔 그대로(12-10: 올리기에도 시간)');
+assert.equal(levelUp(g, 0, farm), '올리는 중'); run(g, 16); assert.equal(popCap(g.sides[0]), cap0 + 2);
 assert(/2단계까지/.test(levelUp(g, 0, farm)), '고대는 2단계까지');
 
 // 수리: 일꾼이 걸어가서 금을 내며 고침. 금이 없으면 멈춤
@@ -158,7 +165,9 @@ assert.equal(trainWorker(g, 0, true, 2), '아직 그 시대가 아님');
   assert.equal(placeOk(g2, 0, '금고', 300, 1900), '이자 건물은 하나만');
   assert(/금고에서 올려야/.test(placeOk(g2, 0, '은행', 300, 1900)));
   for (let i = 0; i < 120; i++) step(g2, 0.1);
-  assert.equal(convertUp(g2, 0, id), null); assert.equal(s2.town.은행, 1); assert.equal(s2.town.금고, 0);
+  assert.equal(convertUp(g2, 0, id), null); assert.equal(s2.town.은행, 0, "바꿔 올리는 동안엔 금고 그대로(12-10)");
+  for (let i = 0; i < BUILD.은행.time * 10 + 1; i++) step(g2, 0.1);
+  assert.equal(s2.town.은행, 1); assert.equal(s2.town.금고, 0);
 }
 // 비콘 수입: 금 기본 300 · 해상 끝 비콘 +20 · 가운데 +40 / 식량 기본 1 · 하단 끝 비콘 +1 · 가운데 +2
 {

@@ -27,7 +27,11 @@ const ATK_TYPES = ['slash', 'thrust', 'crush', 'arrow', 'shot', 'bullet', 'auto'
 // line: 갈래(sword · spear · bow · cav · barb · siege · 배는 shipA 돌격함 · shipB 포격함 · shipC 특수함) · cheap: 절약형(그 유닛으로 올리는 값 25% 할인)
 // cav · gun · aa · air · armor · ship: 성질 · vs: 상대 성질별 추가 배율 · land: 배가 상륙하면 바뀌는 유닛 · req: 필요 기술
 const TIER_ERA = [0, 0, 0, 1, 1, 2, 2, 3, 3]; // 시대마다 2단계(12-09 사용자)
-const TIER_HP = [120, 180, 240, 330, 390, 450, 520, 600, 850], TIER_DMG = [10, 14, 18, 25, 29, 34, 39, 45, 60], TIER_AV = [0, 2, 3, 5, 5, 6, 7, 8, 9];
+// 12-10 사용자(B안): 같은 시대 안은 체력 · 공격 +20%, 시대가 바뀌는 단계(2→3 · 4→5 · 6→7)는 +35%. 0 · 1단계는 그대로
+// 유닛마다 따로 정한 체력 · 공격(o.hp · o.dmg)은 옛 단계 값(TIER_HP0 · TIER_DMG0) 기준이라 같은 비율로 옮긴다(unit 안)
+const STEP = [0, 0, 1.2, 1.35, 1.2, 1.35, 1.2, 1.35, 1.2], grow = b => b.map((v, t) => t < 2 ? v : (b[t] = b[t - 1] * STEP[t]));
+const TIER_HP0 = [120, 180, 240, 330, 390, 450, 520, 600, 850], TIER_DMG0 = [10, 14, 18, 25, 29, 34, 39, 45, 60];
+const TIER_HP = grow([...TIER_HP0]), TIER_DMG = grow([...TIER_DMG0]), TIER_AV = [0, 2, 3, 5, 5, 6, 7, 8, 9];
 const ROLE = { // 역할별 틀(유닛마다 o 로 덮어씀)
   melee:   { rng: 18, spd: 40, cd: 1, hp: 1, dmg: 1 },
   pike:    { rng: 28, spd: 38, cd: 1, hp: 1, dmg: 0.75, vs: { cav: 2.5 } },
@@ -46,6 +50,8 @@ function unit(name, tier, role, atk, arm, line, o = {}) {
   const r = ROLE[role], { hp, dmg, pop, ...flags } = r;
   U[name] = { tier, era: TIER_ERA[tier], role, line, atk, arm, n: 1, pop: pop || 1,
     hp: Math.round(TIER_HP[tier] * hp), dmg: Math.round(TIER_DMG[tier] * dmg), av: TIER_AV[tier], ...flags, ...o };
+  if (o.hp) U[name].hp = Math.round(o.hp * TIER_HP[tier] / TIER_HP0[tier]);
+  if (o.dmg) U[name].dmg = Math.round(o.dmg * TIER_DMG[tier] / TIER_DMG0[tier]);
   if (U[name].cheap) { U[name].hp = Math.round(U[name].hp * 0.7); U[name].dmg = Math.round(U[name].dmg * 0.7); U[name].arm = 'none'; } // 절약형은 무장갑
   U[name].hp = Math.round(U[name].hp * HP_MULT * (role === 'ship' ? SHIP_HP : 1));
 }
@@ -389,11 +395,18 @@ Object.assign(NEXT, {
   곡사포: ['자주포', '자주다연장'], 다연장로켓: ['자주다연장', '자주대공포'], 대공포: ['자주대공포', '자주포'],
   무장수송선: ['상륙정', '잠수함'], 상륙정: ['상륙함', '항공모함'], 잠수함: ['전함', '항공모함'],
 });
+// 공중 갈래(12-10 사용자): 공중 유닛은 모두 line 'air' — 비행장(산업 시대)에서 열기구정찰대로 시작하거나 땅 유닛이 갈아타고 들어옴.
+// 한 번 공중이 되면 다음 선택지는 공중만(땅으로 돌아가지 않음). check.js 가 검사
+for (const k of Object.keys(U)) if (U[k].air) U[k].line = 'air';
+Object.assign(NEXT, {
+  비행선폭격대: ['체펠린', '복엽기'], 체펠린: ['정찰기', '폭격기'], 관측기구대: ['정찰기', '공격헬기'],
+  정찰기: ['공격헬기', '전투기', '대전차헬기'],
+});
 for (const [k, v] of Object.entries(NEXT)) U[k].next = v;
 for (const [k, v] of Object.entries(LAND)) U[k].land = v;
 for (const [k, v] of Object.entries(REQ)) U[k].req = v;
 
-const UP_COST = [0, 225, 375, 400, 400, 500, 500, 600, 800]; // 업그레이드 값(단계별)
+const UP_COST = [0, 225, 260, 340, 390, 510, 590, 760, 870]; // 업그레이드 값(단계별) — 12-10 B안: 같은 시대 안 +15%, 시대 바뀔 때 +30% 쯤(힘 1.44배 · 1.82배에 맞춤)
 // 생산 건물 업그레이드 시간(초, 올라갈 단계별) — 12-09 사용자: 업그레이드에도 시간, 고급일수록 조금씩 늘어남. 올리는 동안 하던 유닛은 계속 나옴
 // 돕는 일꾼이 지은 몫에 매기는 값 비율 — 혼자 끝까지 도우면 건물 값의 약 10%(전엔 붙을 때 10% 한 번에)
 const HELP_COST = 0.25;
@@ -411,6 +424,7 @@ const ECON = { startGold: 600, startFood: 50, baseGold: 300, seaGold: 20, seaMid
 const BUILD = {
   전사:   { name: '전사 양성소', cat: 'prod', g: 150, f: 0, pop: 2, time: 6, desc: '턴마다 전사가 나옴 → 검 · 창 · 활 · 기병 · 야만으로 갈래' },
   노포:   { name: '노포 공방', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, desc: '턴마다 노포가 나옴(공성)' },
+  열기구정찰대: { name: '비행장', cat: 'prod', era: 2, g: 300, f: 0, pop: 2, time: 10, req: ['광학'], desc: '산업 시대부터. 턴마다 열기구정찰대가 나옴 → 공중 갈래(공중은 다시 땅으로 내려오지 않음)' },
   갤리선: { name: '부두', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, coast: true, desc: '바닷가에만. 턴마다 갤리선이 나옴 → 상륙하면 검병' },
   망루:   { name: '망루', cat: 'watch', g: 180, f: 0, pop: 0, time: 8, desc: '내 쪽 절반의 길 위에만. 시대가 올라가도 그대로' },
   // lv: 업그레이드되는 건물(12-09 사용자). 한 단계 = 같은 건물 하나 더(값 · 인구 · 효과 같음, 자리만 아낌). 최대 단계는 시대 + 2
@@ -576,3 +590,13 @@ const INVENTORS = [{ name: '고대의 발명가', g: 250, speed: 1 }, { name: '�
 const TOWER_ERA = [{ name: '늙은 망루', max: 1200, dmg: 33, av: 10 }, { name: '향상된 망루', max: 1800, dmg: 46, av: 15 },
   { name: '포대', max: 2600, dmg: 65, av: 20 }, { name: '벙커', max: 3600, dmg: 90, av: 25 }];
 const BASE_MAX = [2500, 3500, 4500, 6000];
+
+// 업그레이드 값(12-10 사용자: 값이 너무 일괄적 · 효율 유닛 끝자리도 0): 같은 단계 가운데 힘(체력 × 초당 피해 × 사거리 보정)의 순위로
+// 단계 기본값의 94~106%, 10 단위. 효율 유닛은 그 75% 를 다시 10 단위로
+const round10 = v => Math.round(v / 10) * 10;
+const unitPower = d => Math.sqrt(d.hp * d.dmg / d.cd) * (1 + Math.min(d.rng, 300) / 600) * (d.aoe ? 1.2 : 1) * (d.n || 1);
+for (let t = 0; t <= 8; t++) {
+  const ks = Object.keys(U).filter(k => U[k].tier === t), med = ks.map(k => unitPower(U[k])).sort((a, b) => a - b)[ks.length >> 1];
+  // 12-10 사용자: 단계가 바뀔 때 값이 거꾸로면 안 됨 · 한 건물의 선택지끼리 차이가 크면 안 됨 → 힘 차이를 ±6% 안으로만(위 단계가 늘 더 비쌈)
+  for (const k of ks) { const r = Math.max(0.94, Math.min(1.06, 1 + (unitPower(U[k]) / med - 1) * 0.3)); U[k].cost = round10(UP_COST[t] * (U[k].cheap ? 0.75 * r : r)); }
+}

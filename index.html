@@ -62,18 +62,20 @@
   #tip { position: absolute; right: 12px; bottom: 184px; width: 300px; background: rgba(0,0,0,.92); border: 2px solid #8c7a45; padding: 8px 10px; font-size: 13px; display: none; }
   #tip b { color: #ffcc00; }
   #over { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 56px; font-weight: bold; background: rgba(0,0,0,.6); text-shadow: 0 0 12px #000; }
-  /* 시작 화면(12-10): 마주 선 두 도시 위에 제목과 단추 */
-  #title { position: absolute; inset: 0; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-    background: linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.55)), url(art/tex_grass.png) center/307px; overflow: hidden; }
-  #title .city { position: absolute; bottom: 40px; width: 470px; filter: drop-shadow(3px 6px 6px rgba(0,0,0,.6)); }
-  #title .city.l { left: 10px; } #title .city.r { right: 10px; transform: scaleX(-1); }
-  #title h1 { margin: 0; font-size: 84px; letter-spacing: 8px; color: #ffe8a8; text-shadow: 0 4px 0 #6b4a1a, 0 0 24px #000; z-index: 1; }
-  #title .sub { margin-top: -10px; font-size: 18px; color: #e8d9a8; text-shadow: 0 0 8px #000; z-index: 1; }
-  #title .tb { z-index: 1; width: 260px; padding: 11px 0; text-align: center; font-size: 22px; border: 2px solid #8c7a45; border-radius: 4px; cursor: pointer;
-    background: linear-gradient(#4a3a1e, #241a0c); color: #ffe8a8; text-shadow: 0 1px 2px #000; box-shadow: 0 3px 10px rgba(0,0,0,.6); }
-  #title .tb:hover { border-color: #ffd34a; } #title .tb.dis { filter: grayscale(1) brightness(.55); cursor: default; }
-  #title .tb.small { width: 200px; font-size: 16px; padding: 7px 0; }
-  #title .row { display: flex; gap: 14px; z-index: 1; }
+  /* 시작 화면(12-10): Cloudflare FLUX.2 로 그린 배경(art/title.jpg) + 양피지 메뉴판(악역영애 글상자 틀을 9칸으로 늘림) */
+  #title { position: absolute; inset: 0; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 70px; box-sizing: border-box;
+    background: url(art/title.jpg) center/cover; overflow: hidden; }
+  #title h1 { margin: 0; font-size: 92px; letter-spacing: 10px; color: #ffe8a8; text-shadow: 0 4px 0 #6b4a1a, 0 6px 18px rgba(0,0,0,.85), 0 0 40px rgba(255,200,90,.35); }
+  #title .sub { margin: 2px 0 26px; font-size: 18px; color: #fff3d0; text-shadow: 0 1px 3px #000, 0 0 10px #000; }
+  #title .panel { width: 330px; padding: 22px 30px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    border: 30px solid transparent; border-image: url(art/ui_panel.webp) 60 fill stretch; filter: drop-shadow(0 8px 14px rgba(0,0,0,.6)); }
+  #title .tb { width: 100%; padding: 9px 0; text-align: center; font-size: 22px; font-weight: bold; color: #4a2e12; cursor: pointer; letter-spacing: 2px;
+    border: 2px solid #a8823e; border-radius: 3px; background: linear-gradient(#f3e3bd, #dcc08a); box-shadow: inset 0 1px 0 #fff8e4, 0 2px 4px rgba(60,35,10,.35); }
+  #title .tb:hover { border-color: #6b4a1a; background: linear-gradient(#fff0c8, #e8cc94); }
+  #title .tb.dis { opacity: .45; cursor: default; }
+  #title .tb.small { font-size: 16px; padding: 6px 0; }
+  #title .row { display: flex; gap: 10px; width: 100%; }
+  #title .div { width: 100%; height: 22px; background: url(art/ui_divider.webp) center/contain no-repeat; }
   #over .tb { font-size: 20px; padding: 8px 26px; margin-top: 18px; border: 2px solid #8c7a45; border-radius: 4px; cursor: pointer; background: linear-gradient(#4a3a1e, #241a0c); color: #ffe8a8; }
 </style>
 </head>
@@ -92,11 +94,13 @@
   <div id="tip"></div>
   <div id="over"></div>
   <div id="title">
-    <img class="city l" src="art/sprites/b_city_1.webp" alt=""><img class="city r" src="art/sprites/b_city_1_r.webp" alt="">
     <h1>문명대전</h1><div class="sub">시험판 · 고대에서 현대까지, 세 갈래 길의 전쟁</div>
-    <div class="tb" data-t="new">새 판</div><div class="tb" data-t="load">이어하기</div>
-    <div class="row"><div class="tb small" data-t="arm">상성표</div><div class="tb small" data-t="tree">유닛 나무</div></div>
-    <div class="tb small" data-t="back" style="display:none">돌아가기</div>
+    <div class="panel">
+      <div class="tb" data-t="back" style="display:none">돌아가기</div>
+      <div class="tb" data-t="new">새 판</div><div class="tb" data-t="load">이어하기</div>
+      <div class="div"></div>
+      <div class="row"><div class="tb small" data-t="arm">상성표</div><div class="tb small" data-t="tree">유닛 나무</div></div>
+    </div>
   </div>
   <div id="armtab" onclick="this.style.display='none'" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:40;color:#ddd"></div>
 </div>

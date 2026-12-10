@@ -135,24 +135,26 @@ const maxLv = s => s.era + 2;
 function convertUp(g, si, bid) {
   const s = g.sides[si], b = s.bld.find(b => b.id === bid), c = b && BUILD[b.kind], to = c && c.into;
   if (!b || !b.done || !to) return '더 올릴 수 없음';
+  if (b.up) return '올리는 중';
   const n = BUILD[to];
   if ((n.era || 0) > s.era) return `${ERAS[n.era]} 시대가 필요함`;
   const need = (n.req || []).filter(t => !s.techs.includes(t));
   if (need.length) return `기술 필요: ${need.join(' · ')}`;
   const cost = buildCost(s, to);
   if (!pay(s, cost)) return '자원 부족';
-  s.town[b.kind]--; s.town[to]++; b.kind = to; b.inv += cost.g;
+  b.inv += cost.g; const t = BUILD[to].time; b.up = { into: to, left: t, total: t };
   return null;
 }
 function levelUp(g, si, bid) {
   const s = g.sides[si], b = s.bld.find(b => b.id === bid), c = b && BUILD[b.kind];
   if (!b || !b.done || !c.lv) return '업그레이드되지 않는 건물';
+  if (b.up) return '올리는 중';
   const lv = b.lv || 1;
   if (lv >= maxLv(s)) return `${ERAS[s.era]} 시대엔 ${maxLv(s)}단계까지`;
   if (c.pop && popCap(s) - popUsed(g, s) < c.pop) return '인구 부족';
   const cost = buildCost(s, b.kind);
   if (!pay(s, cost)) return '자원 부족';
-  b.lv = lv + 1; b.inv += cost.g; s.town[b.kind]++;
+  b.inv += cost.g; const t = Math.round(c.time * (1 + lv * 0.5)); b.up = { lv: lv + 1, left: t, total: t }; // 다 되면 finishUpgrade(12-10 사용자: 올리는 건물은 전부 시간이 걸려야)
   return null;
 }
 function pay(s, c) {
@@ -160,7 +162,9 @@ function pay(s, c) {
   s.gold -= c.g || 0; s.food -= c.f || 0; return true;
 }
 // 절약형(야만전사 등)은 그 유닛으로 올리는 값이 25% 싸다 — 다음 단계 할인이 아님(12-09 사용자)
-function upCost(b, to) { const c = UP_COST[U[to].tier]; return U[to].cheap ? Math.round(c * 0.75) : c; }
+// 단계를 건너뛰면(6→8 등) 건너뛴 단계의 기본값 · 시간을 더함 — 지름길이 더 싸지 않게(12-10 사용자: 6→8 은 6→7→8 과 같은 값)
+const skipped = (b, to) => { const out = []; for (let t = (b.type ? U[b.type].tier : 0) + 1; t < U[to].tier; t++) out.push(t); return out; };
+function upCost(b, to) { return U[to].cost + skipped(b, to).reduce((a, t) => a + UP_COST[t], 0); } // data.js — 힘에 따라 · 10 단위
 function refund(s, b) { return Math.round(b.inv * s.fx.refund); }
 const reactivateCost = (s, b) => Math.round(refund(s, b) * s.fx.reactivate);
 const interestCap = s => TOWN_KEYS.reduce((a, k) => a + (BUILD[k].cap || 0) * s.town[k], 0) + s.fx.capAdd;
@@ -351,10 +355,12 @@ function upgrade(g, si, bid, to) {
   const c = upCost(b, to);
   if (s.gold < c) return '금 부족';
   s.gold -= c; b.inv += c;
-  const t = UP_TIME[U[to].tier]; b.up = { to, left: t, total: t }; // 다 되면 finishUpgrade
+  const t = UP_TIME[U[to].tier] + skipped(b, to).reduce((a, s) => a + UP_TIME[s], 0); b.up = { to, left: t, total: t }; // 다 되면 finishUpgrade
   return null;
 }
-function finishUpgrade(g, b) {
+function finishUpgrade(g, b, s) {
+  if (b.up.lv) { b.lv = b.up.lv; s.town[b.kind]++; b.up = null; return null; }
+  if (b.up.into) { s.town[b.kind]--; s.town[b.up.into]++; b.kind = b.up.into; b.up = null; return null; }
   b.type = b.up.to; b.up = null; // 이미 나간 유닛은 그대로, 다음 턴부터 새 유닛(12-09 사용자 정정)
   return null;
 }
@@ -610,7 +616,7 @@ function step(g, dt) {
   }
   for (const s of g.sides) if (s.baseHp <= 0) { g.over = { winner: 1 - s.i }; say(g, `${SIDE_NAME[1 - s.i]} 승리`); return; }
   for (const s of g.sides) for (const b of s.bld) { // 연구 건물마다 따로 진행, 끝나면 예약 줄의 다음 것
-    if (b.up && (b.up.left -= dt) <= 0) finishUpgrade(g, b);
+    if (b.up && (b.up.left -= dt) <= 0) finishUpgrade(g, b, s);
     if (!b.cur && b.rq && b.rq.length) { const k = b.rq.shift(); b.cur = { key: k, left: TECH[k].turns * g.turnLen, total: TECH[k].turns * g.turnLen }; }
     if (b.cur && (b.cur.left -= dt) <= 0) {
       s.techs.push(b.cur.key);
@@ -728,7 +734,7 @@ function aiThink(g, si) {
   const idle = g.workers.find(w => w.side === si && !w.fix && !w.job && !w.inv);
   for (const [k, h] of [['tower', hurtT], ['bld', hurtB]]) if (h && idle && s.gold > 200 && !g.workers.some(w => w.fix && w.fix.id === h.id) && !repair(g, si, idle.id, { k, id: h.id })) return;
   if (popCap(s) - popUsed(g, s) < 4 && s.gold >= BUILD.농장.g) { // 농장: 올릴 수 있으면 올리고, 아니면 새로
-    const f = s.bld.find(b => b.kind === '농장' && b.done && (b.lv || 1) < maxLv(s));
+    const f = s.bld.find(b => b.kind === '농장' && b.done && !b.up && (b.lv || 1) < maxLv(s));
     if (f) return levelUp(g, si, f.id);
     if (s.town.농장 < 30) return aiBuild(g, si, '농장');
   }
@@ -774,6 +780,8 @@ function aiThink(g, si) {
     const free = LANDMARKS.filter(k => BUILD[k].era <= s.era && g.marks[k] == null && !s.bld.some(b => b.kind === k) && BUILD[k].g <= spare);
     if (free.length) { const k = free[Math.floor(Math.random() * free.length)]; if (typeof aiBuild(g, si, k, BUILD[k].name === '해안 요새' ? 0 : 1) === 'number') return; }
   }
+  // 공중(12-10 사용자: 중후반부터): 산업 시대에 광학이 있으면 비행장 하나 — 몰아주는 땅 길로
+  if (s.era >= 2 && s.techs.includes('광학') && !s.bld.some(b => b.kind === '열기구정찰대') && spare >= BUILD.열기구정찰대.g && Math.random() < 0.3 && typeof aiBuild(g, si, '열기구정찰대', F || 1) === 'number') return;
   for (const l of [F, ...[1, 2, 0].filter(l => l !== F)]) { // 생산 늘리기(뒤처진 건물이 있으면 길마다 셋까지만) — 몰아주는 길은 더 많이, 나머지는 덜
     const n = prod.filter(b => b.lane === l).length, base = l === 0 ? Math.min(3, 1 + Math.floor(g.turn / 8)) : Math.min(P.prodMax, 2 + Math.floor(g.turn / 6));
     const want = l === F && F !== 1 ? base + 2 : base; // 다른 길을 줄이면 거기가 뚫림(12-09 예전 AI 와 60판: 줄이면 26승 · 안 줄이면 45승) · 중앙은 타워 4개라 물량 대신 테크(원작: 타워를 믿고 고급 유닛으로 기습)

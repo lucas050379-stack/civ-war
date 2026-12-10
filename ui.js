@@ -552,13 +552,13 @@ function watchAlerts(now) {
 let treeTab = '검 · 창';
 function showTree(tab) { if (tab) treeTab = tab; $('armtab').innerHTML = unitTree(); $('armtab').style.display = 'flex'; }
 function unitTree() {
-  const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', shipA: '돌격함', shipB: '포격함', shipC: '특수함' };
+  const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', air: '공중', shipA: '돌격함', shipB: '포격함', shipC: '특수함' };
   const cell = (ln, t) => Object.entries(U).filter(([, d]) => d.line === ln && d.tier === t).map(([n, d]) => {
     const lock = unitLock(s, n), has = mine.has(n);
     return `<div style="margin:2px 0;padding:2px 4px;border:1px solid ${has ? '#ffd34a' : '#333'};background:#161b26"><b style="color:${has ? '#ffd34a' : lock ? '#777' : '#eee'}">${n}</b>${d.air ? ' ✈' : ''} <small style="color:#8ab">${KO[d.atk]}/${KO[d.arm]}</small>` +
       (d.req ? `<br><small style="color:${d.req.every(r => s.techs.includes(r)) ? '#7a7' : '#c77'}">[${d.req.join(' · ')}]</small>` : '') + (d.next ? `<br><small style="color:#999">→ ${d.next.join(' · ')}</small>` : '') + '</div>';
   }).join('');
-  const T = [0, 1, 2, 3, 4, 5, 6, 7, 8], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 배': ['siege', 'shipA', 'shipB', 'shipC'] };
+  const T = [0, 1, 2, 3, 4, 5, 6, 7, 8], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 공중': ['siege', 'air'], '배': ['shipA', 'shipB', 'shipC'] };
   const tabs = Object.keys(TABS).map(k => `<span onclick="event.stopPropagation();showTree('${k}')" style="cursor:pointer;margin-right:6px;padding:3px 12px;border:1px solid #8c7a45;border-radius:3px;font-size:13px;color:${k === treeTab ? '#10141c' : '#e8d9a8'};background:${k === treeTab ? '#e8d9a8' : '#1c2438'}">${k}</span>`).join('');
   return `<div style="background:#10141c;border:2px solid #8c7a45;padding:10px 12px;font-size:11px;width:1270px;max-height:710px;overflow:auto;box-sizing:border-box"><b style="font-size:16px;color:#e8d9a8">유닛 나무</b> &nbsp;${tabs} <small>금색 = 지금 내 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · [ ] 필요 기술(빨강 = 아직 없음) · → 다음 갈래 · ✈ 공중 · 누르면 닫힘</small>
     <table style="border-collapse:collapse;margin-top:6px;width:100%;table-layout:fixed"><tr><th style="width:46px"></th>${T.map(t => `<th style="color:#e8d9a8">${t}단계 <small>(${ERAS[TIER_ERA[t]]})</small></th>`).join('')}</tr>
@@ -763,7 +763,7 @@ function infoHtml() {
           `예약: ${(b.rq || []).join(' → ') || '없음'} (${load(b)}/${RQ_MAX})`, `익힌 ${ERAS[resEraOf(b)]} 기술: ${s.techs.filter(t => TECH[t].era === resEraOf(b)).join(' · ') || '없음'}`]
         : [c.desc], hpTxt, bi);
     }
-    if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
+    if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), b.up ? `<b>${b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name}</b>(으)로 올리는 중 · ${Math.ceil(b.up.left)}초 남음` : '', c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
     const d = U[b.type], up = b.up && `<b>${b.up.to}</b>(으)로 올리는 중 <span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - b.up.left / b.up.total) * 160)}px;background:#ffcc00"></span></span> ${Math.ceil(b.up.left)}초 남음`;
     return box(b.type[0], b.on ? SIDE_COL[sel.side] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
   }
@@ -784,7 +784,13 @@ function infoHtml() {
 // ── 입력 ──
 function pick(wp) {
   for (const w of G.workers) if (w.side === ME && Math.hypot(w.x - wp.x, w.y - wp.y) < 14) return { k: 'workers', ids: [w.id] };
-  for (const u of G.units) { const p = unitPos(u); if ((u.side === ME || visible(p.x, p.y)) && Math.hypot(p.x - wp.x, p.y - wp.y) < 13) return { k: 'unit', id: u.id }; }
+  { // 유닛: 그려진 그림 상자 안이면(12-10 사용자: 고르기 힘듦) — 겹치면 앞(아래)에 그려진 것, 그다음 가까운 것
+    let best = null, bd = 1e9;
+    for (const u of G.units) { const p = unitPos(u); if (!(u.side === ME || visible(p.x, p.y))) continue;
+      const sz = unitSize(U[u.type]), top = u.top != null ? u.top : p.y - sz * 0.7, half = sz * 0.32;
+      if (wp.x < p.x - half || wp.x > p.x + half || wp.y < top - 4 || wp.y > p.y + 16) continue;
+      const dd = Math.hypot(p.x - wp.x, (p.y + top) / 2 - wp.y) - p.y * 0.01; if (dd < bd) { bd = dd; best = u; } }
+    if (best) return { k: 'unit', id: best.id }; }
   for (const s of G.sides) for (const b of s.bld) if ((s.i === ME || seen.has(b.id)) && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS) return { k: 'bld', side: s.i, id: b.id };
   for (const t of G.towers) { const p = towerPos(t); if ((t.side === ME || visible(p.x, p.y)) && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30) return { k: 'tower', id: t.id }; }
   for (const s of [0, 1]) { const p = BASE_POS[s]; if ((s === ME || seen.has('base')) && Math.abs(p.x - wp.x) < 80 && Math.abs(p.y - wp.y) < 80) return { k: 'base', side: s }; }
@@ -819,13 +825,13 @@ addEventListener('mouseup', e => {
   }
   renderConsole();
 });
-// 더블클릭: 내 같은 건물을 모두 고른다(생산 건물은 지금 내는 유닛까지 같은 것)
+// 더블클릭: 내 같은 건물을 모두 고른다(생산 건물은 지금 내는 유닛까지, 마을 건물은 단계까지 같은 것)
 cv.addEventListener('dblclick', e => {
   const p = pick(toWorld(toCanvas(e)));
   if (!p || p.k !== 'bld' || p.side !== ME) return;
   const s = G.sides[ME], b = s.bld.find(x => x.id === p.id);
   if (!b || !b.done) return;
-  const ids = s.bld.filter(x => x.done && x.kind === b.kind && x.type === b.type).map(x => x.id);
+  const ids = s.bld.filter(x => x.done && x.kind === b.kind && x.type === b.type && (x.lv || 1) === (b.lv || 1)).map(x => x.id); // 1단계 농장은 1단계끼리(12-10 사용자)
   sel = { k: 'bld', side: ME, id: b.id, ids };
   renderConsole();
 });
