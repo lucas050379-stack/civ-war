@@ -36,19 +36,18 @@ function unitWorld(u) {
 
 // ── 랜드마크 효과 모으기(다 지은 랜드마크의 fx 를 한데) ──
 function emptyFx() {
-  return { seaGold: 0, beaconGold: 0, gold: 0, food: 0, goldMult: 1, capAdd: 0, rateAdd: 0, discount: 0, shipDiscount: 0, refund: 0.8,
+  return { seaGold: 0, beaconGold: 0, gold: 0, food: 0, buildSpd: 0, capAdd: 0, rateAdd: 0, discount: 0, shipDiscount: 0, refund: 0.8,
     reactivate: 1, pop: 0, speed: 1, landing: 0, atk: [], steal: [], aura: [], perTurn: [], extra: [], research: [], satellite: false, missile: 0,
-    avAll: 0, regen: 0, rqAdd: 0, resCost: 1, upDiscount: 0, resTime: 1, eraNeed: 0, beaconBldMult: 1, upTime: 1, charge: false, gunRng: 0, stealth: false, shipRegen: 0, revive: null };
+    avAll: 0, regen: 0, rqAdd: 0, resCost: 1, upDiscount: 0, resTime: 1, eraNeed: 0, upTime: 1, charge: false, gunRng: 0, stealth: false, shipRegen: 0, revive: null };
 }
 function recalcFx(s) {
   const f = emptyFx();
   for (const b of s.bld) {
     if (!b.done || b.cat !== 'landmark') continue;
     const x = BUILD[b.kind].fx, at = { x: b.wx + BS / 2, y: b.wy + BS / 2 };
-    for (const k of ['seaGold', 'beaconGold', 'gold', 'food', 'capAdd', 'rateAdd', 'discount', 'shipDiscount', 'pop', 'landing', 'rqAdd', 'upDiscount', 'eraNeed', 'gunRng', 'shipRegen', 'avAll', 'regen']) f[k] += x[k] || 0;
-    for (const k of ['resCost', 'resTime', 'beaconBldMult', 'upTime']) if (x[k]) f[k] *= x[k];
+    for (const k of ['seaGold', 'beaconGold', 'gold', 'food', 'buildSpd', 'capAdd', 'rateAdd', 'discount', 'shipDiscount', 'pop', 'landing', 'rqAdd', 'upDiscount', 'eraNeed', 'gunRng', 'shipRegen', 'avAll', 'regen']) f[k] += x[k] || 0;
+    for (const k of ['resCost', 'resTime', 'upTime']) if (x[k]) f[k] *= x[k];
     if (x.charge) f.charge = true; if (x.stealth) f.stealth = true; if (x.revive) f.revive = { p: x.revive, at, lane: b.lane };
-    if (x.goldMult) f.goldMult *= x.goldMult;
     if (x.speed) f.speed *= x.speed;
     if (x.refund) f.refund = Math.max(f.refund, x.refund);
     if (x.reactivate) f.reactivate = Math.min(f.reactivate, x.reactivate);
@@ -82,9 +81,9 @@ function matchF(d, f) {
 }
 const near = (a, p, r) => Math.hypot(a.x - p.x, a.y - p.y) < r;
 function atkMult(s, d, p) {
-  let m = 1;
-  for (const a of s.fx.atk) if (matchF(d, a.f)) m *= a.m;
-  for (const a of s.fx.aura) if (a.atk && matchF(d, a.atk.f) && near(a.at, p, a.r)) m *= a.atk.m;
+  let m = 1; // 여러 랜드마크의 공격 보너스는 곱하지 않고 더함(12-10 사용자: 곱연산은 불합리)
+  for (const a of s.fx.atk) if (matchF(d, a.f)) m += a.m - 1;
+  for (const a of s.fx.aura) if (a.atk && matchF(d, a.atk.f) && near(a.at, p, a.r)) m += a.atk.m - 1;
   return m;
 }
 
@@ -208,7 +207,8 @@ function placeOk(g, si, kind, wx, wy) {
   } else {
     const ft = foot(kind, wx, wy), sea = inShallow(si, ft.x0, ft.y0, ft.x1 - ft.x0, ft.y1 - ft.y0);
     const land = (si ? ft.x0 >= LX1 && ft.x1 <= W : ft.x0 >= 0 && ft.x1 <= LX0) && ft.y0 >= COAST && ft.y1 <= H - 20;
-    if (c.coast ? !sea : !sea && !land) return c.coast ? '부두는 내 쪽 얕은 바다에만' : '내 기지 땅이나 얕은 바다에만';
+    // 바다 위에는 부두와 바다 랜드마크(c.sea)만(12-10 사용자)
+    if (c.coast ? !sea : !land && !(c.sea && sea)) return c.coast ? '부두는 내 쪽 얕은 바다에만' : c.sea ? '내 기지 땅이나 얕은 바다에만' : sea ? '바다에는 부두와 바다 랜드마크만' : '내 기지 땅에만';
     const bp = BASE_POS[si];
     if (Math.abs(wx + BS / 2 - bp.x) < 180 && Math.abs(wy + BS / 2 - bp.y) < 170) return '본진과 겹침'; // 도시 그림 크기만큼(12-10)
   }
@@ -632,12 +632,12 @@ function step(g, dt) {
     const crew = b.crew.map(id => g.workers.find(w => w.id === id)).filter(w => w && w.tx == null && w.job === b.id);
     const sp = crew.length ? crew.reduce((a, w) => a + workerKind(w).speed, 0) / crew.length : 0; // 뒤 시대 일꾼은 더 빨리 짓는다
     let help = b.auto ? 0 : 0.6 * Math.max(0, crew.length - 1) * sp; // 둘째 일꾼부터 돕는 몫
-    if (help) { // 돕는 몫만큼 금이 조금씩 나감, 모자라면 돕기만 멈춤(처음 일꾼은 계속)
+    if (help && !s.fx.buildSpd) { // 피라미드가 있으면 돕는 값 없음(12-10) · 돕는 몫만큼 금이 조금씩 나감, 모자라면 돕기만 멈춤(처음 일꾼은 계속)
       const owed = (b.owed || 0) + help * dt / BUILD[b.kind].time * BUILD[b.kind].g * HELP_COST, pay = Math.floor(owed);
       if (pay > s.gold) help = 0; else { s.gold -= pay; b.owed = owed - pay; }
     }
     const rate = b.auto ? 1 : crew.length ? sp + help : 0;
-    const dp = rate * dt / BUILD[b.kind].time;
+    const dp = rate * (1 + s.fx.buildSpd) * dt / BUILD[b.kind].time; // 피라미드: 짓는 속도
     b.prog += dp; b.hp = Math.min(b.max, b.hp + b.max * 0.9 * dp);
     if (b.prog >= 1) finish(g, s, b);
   }
@@ -677,9 +677,9 @@ function settleTurn(g) {
     for (const b of g.beacons) if (b.owner === s.i) { own[b.lane]++; if (b.x === 500) mid[b.lane]++; }
     const fx = s.fx;
     const interest = Math.min(Math.floor(s.gold * (ECON.interest + fx.rateAdd)), interestCap(s));
-    const beaconBld = fx.beaconBldMult * ECON.beaconBld * (s.town.무역항 * own[0] + s.town.관청 * own[1] * ECON.beaconMid / ECON.beaconBld + s.town.곡창 * own[2]);
+    const beaconBld = ECON.beaconBld * (s.town.무역항 * own[0] + s.town.관청 * own[1] * ECON.beaconMid / ECON.beaconBld + s.town.곡창 * own[2]);
     const marks = fx.seaGold * own[0] + fx.beaconGold * (own[0] + own[1] + own[2]) + fx.gold;
-    const gi = Math.round((ECON.baseGold + (own[0] - mid[0]) * ECON.seaGold + mid[0] * ECON.seaMid + interest + beaconBld + marks) * fx.goldMult);
+    const gi = Math.round((ECON.baseGold + (own[0] - mid[0]) * ECON.seaGold + mid[0] * ECON.seaMid + interest + beaconBld + marks));
     const fi = ECON.baseFood + (own[2] - mid[2]) * ECON.bottomFood + mid[2] * ECON.bottomMid + fx.food;
     s.gold += gi; s.food += fi; s.beaconCap = (own[1] + mid[1]) * ECON.centerPop; // 가운데 비콘은 두 배(12-09 사용자)
     s.last = { gi, fi, interest, own }; s.total += gi;

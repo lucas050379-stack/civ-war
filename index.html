@@ -13,7 +13,7 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Malgun Gothic", system-ui, sans-serif; color: #fff; }
   /* 1280×720 무대를 창에 맞춰 늘림 */
   #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; background: #0b0d0a; user-select: none; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  #cv { position: absolute; left: 0; top: 32px; }
+  #cv, #gl { position: absolute; left: 0; top: 32px; }
 
   /* 위 메뉴 줄 — 워크3 처럼 돌 · 금테 */
   #topbar { position: absolute; left: 0; top: 0; width: 1280px; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 6px; box-sizing: border-box;
@@ -83,6 +83,7 @@
 </head>
 <body>
 <div id="stage">
+  <canvas id="gl" width="1280" height="512"></canvas>
   <canvas id="cv" width="1280" height="512"></canvas>
   <div id="topbar"></div>
   <div id="timebox"></div>

@@ -26,7 +26,7 @@
 | `tools/check.js` | `node tools/check.js` — 규칙 검사 + 컴퓨터끼리 10판 |
 | `manifest.webmanifest` · `sw.js` · `art/icon-*.png` | PWA(12-10): 뼈대는 네트워크 우선 · 그림은 저장본 우선 · 깔리면 files.txt(Actions 가 만듦)로 그림 전부 받아 둠. 배포는 `.github/workflows/pages.yml`(main 푸시 → check.js → Pages) |
 | 시작 화면 | index.html `#title` · ui.js `showTitle` · `newMatch`. 확인용 주소(?demo · ?nomenu)는 메뉴 없이 시작 |
-| `audio/*.mp3` | 음악 3(m_menu · m_early 고대~중세 · m_late 산업~현대) · 승리 징글 · 효과음 8 — 몬스터 오픈월드의 CC0 자료를 mp3 로(12-10). ui.js `sfx` · `setMusic`, 위 막대 소리 단추 |
+| `audio/*.mp3` | 음악 6(m_menu · m_ancient · m_medieval · m_industrial · m_modern · m_lose — OpenGameArt CC0, earshot 적합도 4.1~5.6 으로 고름 12-10, 출처 · 점수는 docs/bgm.md, 다시 고르기는 tools/bgm_fetch.py → bgm_fit.py) · 승리 징글 · 효과음 8(몬스터 오픈월드 CC0). ui.js `sfx` · `setMusic`, 위 막대 소리 단추 |
 | 조작 점검 | 스크래치패드의 mousetest.js · touchtest.js 가 크롬에 진짜 입력을 넣어 고르기 · 짓기 · 명령 · 끌기 · 단축키를 확인(12-10, 18 + 5가지) |
 | `art/tex_*.png` | 땅 텍스처 8종(풀 · 흙 · 바위 · 돌 · 물 · 모래 · 자갈길 · 동굴 바위) — 몬스터 오픈월드에서 복사(12-09). 비교 그림은 `_source/civ-war/art/_compare` |
 | `art/sprites/*.webp` | 생성 그림 게임판(12-10): u_유닛 · w_일꾼 · b_건물(생산은 b_<갈래>_<시대>) · m_랜드마크 · beacon_n/0/1. `*_r` = 동쪽 빨강판. 원본은 `_source/civ-war`, 만들기는 `tools/export_sprites.py`(sprite-gen 가상환경 파이썬). 그리기는 ui.js `spr` · `drawSpr`, 없으면 임시 도형 |

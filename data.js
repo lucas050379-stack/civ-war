@@ -442,12 +442,12 @@ const BUILD = {
   // 시장 거래소는 없앰(12-09 사용자): 거래는 따로 — 무역항 = 식량 → 금, 곡창 = 금 → 식량
   무역항: { name: '무역항', cat: 'town', g: 300, f: 10, pop: 1, lane: 0, time: 10, req: ['항해', '화폐'], trade: 'gold', lv: true, desc: '해상 비콘당 금 +30 (금을 많이 먹음) · 식량을 팔아 금으로' },
   관청:   { name: '관청', cat: 'town', g: 150, f: 20, pop: 2, lane: 1, time: 10, req: ['문자', '석공'], lv: true, desc: '중앙 비콘당 금 +40 (인구를 많이 먹음) · 싸고 효율이 좋음' },
-  곡창:   { name: '곡창', cat: 'town', g: 40, f: 40, pop: 1, lane: 2, time: 10, req: ['목축', '바퀴'], trade: 'food', lv: true, desc: '하단 비콘당 금 +30 (식량을 많이 먹음) · 금으로 식량을 삼' },
+  곡창:   { name: '곡창', cat: 'town', g: 40, f: 25, pop: 1, lane: 2, time: 10, req: ['목축', '바퀴'], trade: 'food', lv: true, desc: '하단 비콘당 금 +30 (식량을 많이 먹음) · 금으로 식량을 삼' },
 };
 
 // ── 랜드마크(docs/tech.md) — 발명가만 짓는다. 판 전체에 하나, 엄청 오래 걸림.
 //    상대가 같은 것을 먼저 완성하면 짓던 것은 자원을 돌려받으며 취소. 효과(fx) 수치는 제안(밸런스 테스트 전)
-// fx: seaGold/beaconGold 비콘당 금 · gold/food 턴마다 · goldMult 모든 금 수입 배율 · capAdd 이자 상한 · rateAdd 이자율
+// fx: seaGold/beaconGold 비콘당 금 · gold/food 턴마다(금은 곱연산 없음 — 12-10 사용자: 금 랜드마크는 더하기만, 본전 8턴쯤) · capAdd 이자 상한 · rateAdd 이자율
 //     discount 건물 할인 · shipDiscount 부두 할인 · refund 끌 때 환급률 · reactivate 다시 켤 때 값 배율 · pop 인구 한도
 //     speed 지상 이동 배율 · atk [{f, m}] 갈래별 공격 배율 · steal {f, r} 흡혈 · aura [{r, heal, tower, atk}] 둘레 효과
 //     spawn {type, n} 다 지으면 유닛 · perTurn 턴마다 유닛 1기 · tech 기술 하나 자동 · research 그 시대 연구 건물 대신
@@ -458,27 +458,27 @@ const BUILD = {
 const LM = (era, g, f, time, kind, desc, fx, o = {}) => ({ name: o.name, cat: 'landmark', era, g, f, pop: [3, 4, 5, 6][era], time, kind, desc, fx, ...o });
 Object.assign(BUILD, {
   // 고대 (6)
-  거상:     LM(0, 700, 20, 90, '골드 + 주변', '해상 비콘당 턴마다 금 +40 · 둘레 배 공격 +20%', { seaGold: 65, aura: [{ r: 700, atk: { f: 'ship', m: 1.2 } }] }),
-  피라미드: LM(0, 800, 10, 90, '상시', '건물 짓는 금 10% 할인', { discount: 0.2, upDiscount: 0.05 }),
+  거상:     LM(0, 700, 20, 90, '골드 + 주변', '해상 비콘당 턴마다 금 +40 · 둘레 배 공격 +20%', { seaGold: 94, aura: [{ r: 700, atk: { f: 'ship', m: 1.2 } }] }, { sea: true }),
+  피라미드: LM(0, 800, 10, 90, '상시', '건물 짓는 금 10% 할인', { buildSpd: 1 }),
   공중정원: LM(0, 600, 30, 90, '상시', '식량 턴마다 +3', { food: 6 }),
   콜로세움: LM(0, 700, 20, 90, '인첸트 + 유닛', '검 갈래 흡혈 20% · 다 지으면 검투사 3기', { steal: { f: 'sword', r: 0.2 }, spawn: { type: '검투사', n: 3 } }),
   장성:     LM(0, 800, 10, 90, '타워 + 주변', '내 쪽 길 위에만. 체력 3000 성벽 타워 · 둘레 타워 초당 체력 15 회복', { wall: { hp: 3000, dmg: 33, av: 15 }, aura: [{ r: 450, slow: 0.6 }] }, { wall: true }),
   // 중세 (8)
   대도서관:   LM(1, 1000, 30, 100, '연구 + 골드', '대학교 대신 중세 기술 연구 · 턴마다 금 +40', { research: 1, rqAdd: 2, resCost: 0.8 }),
-  상인길드은행: LM(1, 1100, 20, 100, '골드', '이자율 +2%', { beaconBldMult: 1.5 }, { name: '상인 길드 은행' }),
+  상인길드은행: LM(1, 1100, 20, 100, '골드', '이자율 +2%', { gold: 190 }, { name: '상인 길드 은행' }),
   기사단본부: LM(1, 1200, 40, 100, '인첸트 + 유닛', '기병 갈래 공격 +20% · 다 지으면 기사 3기', { charge: true, atk: [{ f: 'ground', m: 1.12 }], spawn: { type: '기사', n: 2 } }, { name: '기사단 본부' }),
-  대성당:     LM(1, 1100, 40, 100, '주변 + 상시', '둘레 아군 초당 체력 4 회복 · 인구 한도 +4', { pop: 4, avAll: 3 }),
-  성채:       LM(1, 1300, 20, 100, '타워 + 주변', '내 쪽 길 위에만. 체력 4000 성채 타워 · 둘레 원거리 공격 +20%', { wall: { hp: 4000, dmg: 46, av: 18 }, aura: [{ r: 500, rngAdd: 25 }] }, { wall: true }),
+  대성당:     LM(1, 1100, 40, 100, '주변 + 상시', '둘레 아군 초당 체력 4 회복 · 인구 한도 +4', { pop: 7, avAll: 7 }),
+  성채:       LM(1, 1300, 20, 100, '타워 + 주변', '내 쪽 길 위에만. 체력 4000 성채 타워 · 둘레 원거리 공격 +20%', { wall: { hp: 4000, dmg: 46, av: 18 }, aura: [{ r: 500, rngAdd: 40 }] }, { wall: true }),
   // 산업 (10)
-  중앙은행:   LM(2, 1600, 30, 110, '골드 + 상시', '이자 상한 +200 · 끈 건물 환급 80 → 85%', { capAdd: 200, rateAdd: 0.02 }),
-  만국박람회장: LM(2, 1600, 40, 110, '연구 + 골드', '실험실 대신 산업 기술 연구 · 턴마다 금 +80', { research: 2, upDiscount: 0.1, upTime: 0.75 }),
+  중앙은행:   LM(2, 1600, 30, 110, '골드 + 상시', '이자 상한 +200 · 끈 건물 환급 80 → 85%', { capAdd: 275, rateAdd: 0.1375 }),
+  만국박람회장: LM(2, 1600, 40, 110, '연구 + 골드', '실험실 대신 산업 기술 연구 · 턴마다 금 +80', { research: 2, upTime: 0.6 }),
   철도망:     LM(2, 1200, 30, 110, '상시', '아군 지상 이동 속도 +25%', { speed: 1.25 }),
   야전병원:   LM(2, 1500, 40, 110, '상시', '모든 유닛 회복', { regen: 0.007 }),
-  동인도무역센터: LM(2, 1800, 40, 110, '골드', '비콘 9개 전부를 세어 비콘당 턴마다 금 +40', { beaconGold: 40 }, { name: '동인도 무역센터' }),
+  동인도무역센터: LM(2, 1800, 40, 110, '골드', '비콘 9개 전부를 세어 비콘당 턴마다 금 +40', { beaconGold: 72 }, { name: '동인도 무역센터', sea: true }),
   사관학교:   LM(2, 1800, 40, 110, '인첸트 + 유닛', '총 계열 공격 +25% · 다 지으면 소총병 3기', { atk: [{ f: 'all', m: 1.15 }] }),
-  해군본부:   LM(2, 1700, 30, 110, '인첸트 + 주변', '배 공격 +20% · 상륙한 유닛 체력 30% 회복', { shipRegen: 0.005 }, { name: '해군 본부' }),
+  해군본부:   LM(2, 1400, 30, 110, '인첸트 + 주변', '배 공격 +20% · 상륙한 유닛 체력 30% 회복', { shipRegen: 0.012 }, { name: '해군 본부', sea: true }),
   // 현대 (10)
-  세계무역센터: LM(3, 2800, 50, 120, '골드 + 상시', '모든 금 수입 +15%', { goldMult: 1.25 }),
+  세계무역센터: LM(3, 2800, 50, 120, '골드 + 상시', '모든 금 수입 +15%', { gold: 475 }),
   연구단지:   LM(3, 2500, 50, 120, '연구 + 골드', '연구소 대신 현대 기술 연구 · 턴마다 금 +150', { research: 3, resTime: 0.7 }, { name: '연구 단지' }),
   공군기지:   LM(3, 2700, 40, 120, '인첸트 + 주변', '공중 유닛 공격 +25% · 둘레 공중 유닛 초당 체력 10 회복', { atk: [{ f: 'air', m: 1.25 }], aura: [{ r: 700, heal: 10, f: 'air' }] }, { name: '공군 기지' }),
   방공망:     LM(3, 3000, 30, 120, '타워 + 주변', '내 쪽 길 위에만. 체력 6000 대공 미사일 타워 · 둘레 공중 공격 +30%', { wall: { hp: 6000, dmg: 90, av: 25 }, aura: [{ r: 600, dps: 40, airOnly: true }] }, { wall: true }),
@@ -500,7 +500,7 @@ function scaleFx(x, r) {
   if (y.avAll) y.avAll = Math.max(1, Math.round(y.avAll * r));
   if (y.regen) y.regen = Math.round(y.regen * r * 1000) / 1000;
   for (const k of ['rateAdd', 'discount', 'shipDiscount', 'landing']) if (y[k]) y[k] = Math.round(y[k] * r * 1000) / 1000;
-  for (const k of ['goldMult', 'speed']) if (y[k]) y[k] = Math.round((1 + (y[k] - 1) * r) * 1000) / 1000;
+  for (const k of ['speed']) if (y[k]) y[k] = Math.round((1 + (y[k] - 1) * r) * 1000) / 1000;
   if (y.refund) y.refund = Math.round((0.8 + (y.refund - 0.8) * r) * 1000) / 1000;
   if (y.reactivate) y.reactivate = Math.round((1 - (1 - y.reactivate) * r) * 100) / 100;
   const m = a => ({ ...a, m: Math.round((1 + (a.m - 1) * r) * 100) / 100 });
@@ -515,6 +515,7 @@ function scaleFx(x, r) {
 }
 function fxDesc(c) {
   const x = c.fx, p = [], LIB = ['도서관', '대학교', '실험실', '연구소'];
+  if (c.sea) p.push('얕은 바다에도 지을 수 있음');
   if (x.wall) p.push(`${c.name === '해안 요새' ? '바다 길 얕은 바다에' : '내 쪽 길 위에만'}. 체력 ${x.wall.hp} 성벽 타워(공격 ${x.wall.dmg} · 장갑 ${x.wall.av})`);
   if (x.research != null) p.push(`${LIB[x.research]} 대신 ${ERAS_NAME[x.research]} 기술 연구`);
   if (x.tech) p.push(`${x.tech} 자동 습득`);
@@ -522,7 +523,6 @@ function fxDesc(c) {
   if (x.beaconGold) p.push(`비콘 9개 전부를 세어 비콘당 턴마다 금 +${x.beaconGold}`);
   if (x.gold) p.push(`턴마다 금 +${x.gold}`);
   if (x.food) p.push(`턴마다 식량 +${x.food}`);
-  if (x.goldMult) p.push(`모든 금 수입 +${pc(x.goldMult - 1)}%`);
   if (x.capAdd) p.push(`이자 상한 +${x.capAdd}`);
   if (x.rateAdd) p.push(`이자율 +${Math.round(x.rateAdd * 1000) / 10}%`);
   if (x.discount) p.push(`건물 짓는 금 ${pc(x.discount)}% 할인`);
@@ -550,10 +550,10 @@ function fxDesc(c) {
   if (x.resCost) p.push(`기술 값 ${pc(1 - x.resCost)}% 할인`);
   if (x.resTime) p.push(`모든 연구 시간 ${pc(1 - x.resTime)}% 단축`);
   if (x.upDiscount) p.push(`업그레이드 값 ${pc(x.upDiscount)}% 할인`);
+  if (x.buildSpd) p.push(`건물 짓는 속도 +${pc(x.buildSpd)}% · 일꾼 여럿이 도와도 추가 금이 안 듦`);
   if (x.upTime) p.push(`업그레이드 · 건물 올리기 시간 ${pc(1 - x.upTime)}% 단축`);
   if (x.eraNeed) p.push(`시대를 올리는 데 필요한 기술 수 -${x.eraNeed}`);
   if (x.freeTech) p.push('다음에 연구하는 기술 하나를 값 · 시간 없이 바로 익힘');
-  if (x.beaconBldMult) p.push(`무역항 · 관청 · 곡창의 비콘 수입 +${pc(x.beaconBldMult - 1)}%`);
   if (x.charge) p.push('기병의 첫 공격(돌격) 피해 ×2');
   if (x.gunRng) p.push(`총 계열 사거리 +${x.gunRng}`);
   if (x.stealth) p.push('현대 보병은 적 타워 사거리 60% 안에 들어와야 들킴');

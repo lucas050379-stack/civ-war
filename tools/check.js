@@ -29,7 +29,8 @@ assert(placeOk(g, 0, '전사', 2700, 1000));               // 상대 기지
 assert(placeOk(g, 0, '갤리선', 200, 600));               // 바닷가 아님
 assert.equal(placeOk(g, 0, '갤리선', 200, 300), null);       // 얕은 바다
 assert(placeOk(g, 0, '갤리선', 1600, 200));                  // 깊은 바다
-assert.equal(placeOk(g, 0, '농장', 400, 200), null);         // 얕은 바다엔 다른 건물도
+assert.equal(placeOk(g, 0, '농장', 400, 200), '바다에는 부두와 바다 랜드마크만'); // 바다엔 부두와 바다 랜드마크만(12-10)
+{ const g5 = newGame(); g5.sides[0].era = 3; g5.sides[0].techs = Object.keys(TECH); assert.equal(placeOk(g5, 0, '거상', 400, 200), null); assert.equal(placeOk(g5, 0, '피라미드', 400, 200), '바다에는 부두와 바다 랜드마크만'); }
 assert.equal(placeOk(g, 0, '망루', 800, LY[1] - 40), null);
 assert(placeOk(g, 0, '망루', 1700, LY[1] - 40));         // 상대 쪽 절반
 
@@ -146,7 +147,7 @@ assert.equal(placeOk(g, 0, '공중정원', 200, 1800), '이미 동쪽이 지음'
 { const g4 = newGame(); g4.sides[0].gold = 9999; trainWorker(g4, 0, true);
   const lm = startBuild(g4, 0, '피라미드', 80, 2000); assert.equal(typeof lm, 'number');
   assert.equal(placeOk(g4, 0, '농장', 160, 2000), '다른 건물과 겹침'); assert.equal(placeOk(g4, 0, '농장', 80, 1880), '다른 건물과 겹침');
-  assert.equal(placeOk(g4, 0, '농장', 200, 2000), null); assert.equal(placeOk(g4, 0, '공중정원', 0, 2400), '내 기지 땅이나 얕은 바다에만'); }
+  assert.equal(placeOk(g4, 0, '농장', 200, 2000), null); assert.equal(placeOk(g4, 0, '공중정원', 0, 2400), '내 기지 땅에만'); }
 // 시대 올리기: 기술 4개 이상, 끝나면 길 타워가 향상된 망루로, 도시 체력도 오르고 중세 일꾼을 뽑음
 g = newGame();
 g.sides[0].gold = 5000;
@@ -193,9 +194,13 @@ assert.equal(trainWorker(g, 0, true, 2), '아직 그 시대가 아님');
   const WALL = [1000, LY[1] - BS / 2]; // 중앙 길 위(길단위 220 근처)
   let g, s;
   g = withMark('대도서관'); s = g.sides[0]; assert.equal(s.fx.rqAdd, 2); assert(techCost(s, '화약') < TECH.화약.g, '대도서관: 기술 값 할인');
-  g = withMark('만국박람회장'); s = g.sides[0]; assert(upCost({ type: '전사' }, '검병', s) < upCost({ type: '전사' }, '검병'), '만국박람회장: 업그레이드 할인');
+  g = withMark('피라미드'); { const id = startBuild(g, 0, '농장', 200, 2000); assert.equal(typeof id, 'number', id); const b = g.sides[0].bld.find(b => b.id === id); step(g, 1); assert(Math.abs(b.prog - 2 / BUILD.농장.time) < 0.02, '피라미드: 짓는 속도 +100% → ' + b.prog); }
+  g = withMark('만국박람회장'); s = g.sides[0]; assert.equal(upCost({ type: '전사' }, '검병', s), upCost({ type: '전사' }, '검병'), '만국박람회장: 값 할인은 없음(12-10)');
+  for (const k of LANDMARKS) assert(!BUILD[k].fx.discount && !BUILD[k].fx.upDiscount, k + ': 퍼센트 할인 금지(12-10 사용자)');
+  { const fs2 = { fx: { atk: [{ f: 'all', m: 1.1 }, { f: 'ground', m: 1.07 }], aura: [] } }; assert(Math.abs(atkMult(fs2, U.검병, { x: 0, y: 0 }) - 1.17) < 1e-9, '공격 보너스는 더하기'); }
   g = withMark('연구단지'); assert(g.sides[0].fx.resTime < 1, '연구단지: 연구 시간');
-  g = withMark('상인길드은행'); assert(g.sides[0].fx.beaconBldMult > 1, '상인길드은행: 비콘 수입');
+  g = withMark('상인길드은행'); assert.equal(g.sides[0].fx.gold, 140, '상인길드은행: 턴마다 금');
+  for (const k of LANDMARKS) assert(!BUILD[k].fx.goldMult && !BUILD[k].fx.beaconBldMult, k + ': 금 곱연산 금지(12-10 사용자)');
   g = withMark('기사단본부'); g.units = []; { const k = put(g, 0, '기사', 500), e = put(g, 1, '군단병', 510); step(g, 0.05); assert(k.charged, '기사단본부: 첫 공격 돌격'); }
   g = withMark('기사단본부'); { const p = { x: 1000, y: 1350 }; assert(atkMult(g.sides[0], U.검병, p) > 1 && atkMult(g.sides[0], U.자주포, p) > 1 && atkMult(g.sides[0], U.전함, p) === 1 && atkMult(g.sides[0], U.전투기, p) === 1, '기사단 본부: 지상 유닛만 공격 버프'); }
   g = withMark('야전병원'); g.towers = []; { const u = put(g, 0, '검병', 900), a = put(g, 0, '전투기', 900); u.hp = a.hp = 10; for (let k = 0; k < 20; k++) step(g, 0.1); assert(u.hp > 10 && a.hp > 10, '야전병원: 모든 유닛 회복(전체 힐)'); }
