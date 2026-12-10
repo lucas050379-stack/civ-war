@@ -99,6 +99,8 @@ def gear_paint(im, name):
 
 blue_ratio = lambda im: to_red(im)[1] / max(1, int((np.asarray(im)[..., 3] > 0).sum()))
 
+# 12-10: 랜드마크 34 → 24 — 뺀 10개는 원본만 남기고 게임에는 내보내지 않음
+CUT_LANDMARKS = '신전 아카데미아 병기창 대조선소 왕립학회 제철소 해안요새 준비은행 군수공장단지 항모전단사령부'.split()
 os.makedirs(OUT, exist_ok=True)
 n = 0
 for sub, pre, size in JOBS:
@@ -118,6 +120,7 @@ for sub, pre, size in JOBS:
         if sub == 'units' and nm in REPAINT: im = repaint(im, nm)
         if sub == 'units' and (nm in SHIP_WOOD or nm in SHIP_GREY): im = ship_paint(im, nm)
         if sub == 'units' and nm in GEAR_PIX: im = gear_paint(im, nm)
+        if sub == 'buildings/landmark' and os.path.basename(p)[:-4] in CUT_LANDMARKS: continue
         name = f'{pre}_{os.path.basename(p)[:-4]}'
         save(im, f'{OUT}/{name}.webp')
         red, k = to_red(im)

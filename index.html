@@ -12,7 +12,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: "Malgun Gothic", system-ui, sans-serif; color: #fff; }
   /* 1280×720 무대를 창에 맞춰 늘림 */
-  #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; background: #0b0d0a; user-select: none; }
+  #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; background: #0b0d0a; user-select: none; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #cv { position: absolute; left: 0; top: 32px; }
 
   /* 위 메뉴 줄 — 워크3 처럼 돌 · 금테 */
@@ -44,17 +44,19 @@
   #console { position: absolute; left: 0; bottom: 0; width: 1280px; height: 176px;
     background: linear-gradient(#4a4d52, #26282c 18%, #1b1c1f); border-top: 3px solid #6b5a2e; box-shadow: 0 -4px 10px rgba(0,0,0,.7); }
   #mini { position: absolute; left: 10px; top: 10px; width: 230px; height: 156px; border: 3px solid #6b5a2e; background: #000; }
-  #info { position: absolute; left: 260px; top: 12px; width: 640px; height: 152px; background: #050505; border: 3px solid #3d3f44; border-radius: 4px; display: flex; gap: 14px; padding: 10px; box-sizing: border-box; }
+  #info { position: absolute; left: 260px; top: 12px; width: 474px; height: 152px; background: #050505; border: 3px solid #3d3f44; border-radius: 4px; display: flex; gap: 14px; padding: 10px; box-sizing: border-box; }
   #portrait { width: 110px; height: 126px; border: 3px solid #6b5a2e; border-radius: 6px; background: #111; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: bold; flex: none; }
   #info .body { flex: 1; }
   #info .nm { text-align: center; font-size: 17px; margin-bottom: 6px; }
   #info .ln { font-size: 13px; color: #ddd; margin: 3px 0; }
   #info .ln b { color: #ffcc00; font-weight: normal; }
   #info .hp { color: #5fdc5f; text-align: center; margin-top: 4px; }
-  #cmd { position: absolute; right: 12px; top: 10px; width: 330px; height: 156px; display: grid; grid-template-columns: repeat(4, 76px); grid-template-rows: repeat(3, 48px); gap: 6px; padding: 4px; box-sizing: border-box;
+  #cmd { position: absolute; right: 12px; top: 10px; width: 514px; height: 156px; display: grid; grid-template-columns: repeat(4, 122px); grid-template-rows: repeat(3, 48px); gap: 6px; padding: 4px; box-sizing: border-box;
     background: #0a0a0a; border: 3px solid #3d3f44; }
-  #cmd .c { border: 2px solid #6b5a2e; background: linear-gradient(#3b4a5e, #1a2230); border-radius: 3px; font-size: 12px; line-height: 1.15; text-align: center; padding: 3px 2px; box-sizing: border-box; cursor: pointer; overflow: hidden; }
-  #cmd .c small { display: block; color: #ffcc00; font-size: 11px; }
+  #cmd .c { border: 2px solid #6b5a2e; background: linear-gradient(#3b4a5e, #1a2230); border-radius: 3px; font-size: 11.5px; line-height: 1.15; text-align: center; padding: 2px 3px; box-sizing: border-box; cursor: pointer; overflow: hidden; display: flex; align-items: center; gap: 3px; }
+  #cmd .c .ci { width: 40px; height: 40px; object-fit: contain; flex: none; filter: drop-shadow(0 1px 2px #000); } /* 그림은 왼쪽, 글은 오른쪽(12-10: 겹쳐서 안 읽혔음) */
+  #cmd .c .ct { flex: 1; min-width: 0; }
+  #cmd .c small { display: block; color: #ffcc00; font-size: 10.5px; margin-top: 1px; }
   #cmd .c:hover { border-color: #ffd34a; }
   #cmd .c.dis { filter: grayscale(1) brightness(.5); cursor: default; }
   #cmd .c.red { background: linear-gradient(#5e2a2a, #2a1111); }
@@ -100,6 +102,7 @@
       <div class="tb" data-t="new">새 판</div><div class="tb" data-t="load">이어하기</div>
       <div class="div"></div>
       <div class="row"><div class="tb small" data-t="arm">상성표</div><div class="tb small" data-t="tree">유닛 나무</div></div>
+      <div class="tb small" data-t="help">하는 법</div>
     </div>
   </div>
   <div id="armtab" onclick="this.style.display='none'" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:40;color:#ddd"></div>

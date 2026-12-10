@@ -12,7 +12,7 @@ for (const [k, d] of Object.entries(U)) {
 }
 for (const [k, t] of Object.entries(TECH)) for (const r of t.req) assert(TECH[r] && TECH[r].era <= t.era, `${k} 앞 기술 ${r}`);
 for (const k of LANDMARKS) { const f = BUILD[k].fx; if (f.spawn) assert(U[f.spawn.type]); if (f.perTurn) assert(U[f.perTurn]); if (f.tech) assert(TECH[f.tech]); }
-assert.equal(LANDMARKS.length, 34, '랜드마크 고대 6 · 중세 8 · 산업 10 · 현대 10');
+assert.equal(LANDMARKS.length, 24, '랜드마크 5 · 5 · 7 · 7(12-10: 34 → 24)');
 // 업그레이드 잠금: 시대 · 기술
 {
   const g0 = newGame(), s0 = g0.sides[0];
@@ -125,23 +125,28 @@ assert(!fixer.fix, '다 고치면 손을 뗌');
 g = newGame();
 g.sides[0].gold = g.sides[1].gold = 5000;
 const wk = g.workers.find(w => w.side === 0);
-assert.equal(startBuild(g, 0, '신전', 120, 1800, wk.id), '랜드마크는 발명가만 지음');
+assert.equal(startBuild(g, 0, '공중정원', 120, 1800, wk.id), '랜드마크는 발명가만 지음');
 assert.equal(trainWorker(g, 0, true), null);
 const inv = g.workers.filter(w => w.side === 0 && w.inv).pop();
 assert.equal(startBuild(g, 0, '농장', 120, 1800, inv.id), '발명가는 랜드마크만 지음');
-const mine2 = startBuild(g, 0, '신전', 120, 1800, inv.id);
+const mine2 = startBuild(g, 0, '공중정원', 120, 1800, inv.id);
 assert.equal(typeof mine2, 'number');
-const theirs = startBuild(g, 1, '신전', 2900, 1800);           // 컴퓨터식(일꾼 없이 1배속)
+const theirs = startBuild(g, 1, '공중정원', 2900, 1800);           // 컴퓨터식(일꾼 없이 1배속)
 assert.equal(typeof theirs, 'number');
 g.sides[1].bld.find(b => b.id === theirs).prog = 0.999;         // 동쪽이 거의 다 지음
 const [gB, fB] = [g.sides[0].gold, g.sides[0].food];
 run(g, 0.5);                                                    // 정산 전에 동쪽이 먼저 완성
-assert.equal(g.marks.신전, 1);
-assert(!g.sides[0].bld.some(b => b.id === mine2), '내 신전은 취소');
-assert.equal(g.sides[0].gold - gB, BUILD.신전.g, '금을 돌려받음');
-assert.equal(g.sides[0].food - fB, BUILD.신전.f, '식량을 돌려받음');
-assert.equal(placeOk(g, 0, '신전', 200, 1800), '이미 동쪽이 지음');
+assert.equal(g.marks.공중정원, 1);
+assert(!g.sides[0].bld.some(b => b.id === mine2), '내 공중정원은 취소');
+assert.equal(g.sides[0].gold - gB, BUILD.공중정원.g, '금을 돌려받음');
+assert.equal(g.sides[0].food - fB, BUILD.공중정원.f, '식량을 돌려받음');
+assert.equal(placeOk(g, 0, '공중정원', 200, 1800), '이미 동쪽이 지음');
 
+// 랜드마크는 4×4칸: 바로 옆 칸에는 다른 건물을 못 지음(12-10 사용자)
+{ const g4 = newGame(); g4.sides[0].gold = 9999; trainWorker(g4, 0, true);
+  const lm = startBuild(g4, 0, '피라미드', 80, 2000); assert.equal(typeof lm, 'number');
+  assert.equal(placeOk(g4, 0, '농장', 160, 2000), '다른 건물과 겹침'); assert.equal(placeOk(g4, 0, '농장', 80, 1880), '다른 건물과 겹침');
+  assert.equal(placeOk(g4, 0, '농장', 200, 2000), null); assert.equal(placeOk(g4, 0, '공중정원', 0, 2400), '내 기지 땅이나 얕은 바다에만'); }
 // 시대 올리기: 기술 4개 이상, 끝나면 길 타워가 향상된 망루로, 도시 체력도 오르고 중세 일꾼을 뽑음
 g = newGame();
 g.sides[0].gold = 5000;
@@ -176,6 +181,34 @@ assert.equal(trainWorker(g, 0, true, 2), '아직 그 시대가 아님');
   const [g0, f0] = [s3.gold, s3.food]; settleTurn(g3);
   assert.equal(s3.food - f0, 1 + 1 + 2 + 1, '식량 1 + 끝 1 · 가운데 2 · 끝 1');
   assert.equal(s3.gold - g0, 300 + 20 + 40 + 20 + Math.min(Math.floor(g0 * 0.05), 0), '금 300 + 20 · 40 · 20');
+}
+// ── 랜드마크 새 효과가 실제로 작동하는가(12-10) ──
+{
+  const withMark = (kind, wx = 80, wy = 2000) => { // 그 랜드마크를 다 지은 판
+    const g = newGame(), s = g.sides[0]; s.era = 3; s.techs = Object.keys(TECH); s.gold = 99999; s.food = 9999; s.beaconCap = 99;
+    const id = startBuild(g, 0, kind, wx, wy); assert.equal(typeof id, 'number', kind + ' 짓기: ' + id);
+    const b = s.bld.find(b => b.id === id); b.prog = 1; finish(g, s, b); return g;
+  };
+  const put = (g, side, type, x, lane = 1) => { const u = { id: g.id++, side, lane, type, x, pre: 0, ox: 0, oy: 0, hp: U[type].hp, cd: 0, src: null, landed: false, off: 0, home: 0 }; g.units.push(u); return u; };
+  const WALL = [1000, LY[1] - BS / 2]; // 중앙 길 위(길단위 220 근처)
+  let g, s;
+  g = withMark('대도서관'); s = g.sides[0]; assert.equal(s.fx.rqAdd, 2); assert(techCost(s, '화약') < TECH.화약.g, '대도서관: 기술 값 할인');
+  g = withMark('만국박람회장'); s = g.sides[0]; assert(upCost({ type: '전사' }, '검병', s) < upCost({ type: '전사' }, '검병'), '만국박람회장: 업그레이드 할인');
+  g = withMark('연구단지'); assert(g.sides[0].fx.resTime < 1, '연구단지: 연구 시간');
+  g = withMark('상인길드은행'); assert(g.sides[0].fx.beaconBldMult > 1, '상인길드은행: 비콘 수입');
+  g = withMark('기사단본부'); g.units = []; { const k = put(g, 0, '기사', 500), e = put(g, 1, '군단병', 510); step(g, 0.05); assert(k.charged, '기사단본부: 첫 공격 돌격'); }
+  g = withMark('기사단본부'); { const p = { x: 1000, y: 1350 }; assert(atkMult(g.sides[0], U.검병, p) > 1 && atkMult(g.sides[0], U.자주포, p) > 1 && atkMult(g.sides[0], U.전함, p) === 1 && atkMult(g.sides[0], U.전투기, p) === 1, '기사단 본부: 지상 유닛만 공격 버프'); }
+  g = withMark('야전병원'); g.towers = []; { const u = put(g, 0, '검병', 900), a = put(g, 0, '전투기', 900); u.hp = a.hp = 10; for (let k = 0; k < 20; k++) step(g, 0.1); assert(u.hp > 10 && a.hp > 10, '야전병원: 모든 유닛 회복(전체 힐)'); }
+  g = withMark('사관학교'); { const p = { x: 1000, y: 1350 }; assert(atkMult(g.sides[0], U.검병, p) > 1 && atkMult(g.sides[0], U.전함, p) > 1 && atkMult(g.sides[0], U.전투기, p) > 1, '사관학교: 모든 유닛 공격(전체 버프)'); }
+  g = withMark('해군본부'); { const u = put(g, 0, '전함', 500, 0); u.hp = 100; for (let i = 0; i < 20; i++) step(g, 0.1); assert(u.hp > 100, '해군본부: 배 회복'); }
+  g = withMark('장성', ...WALL); g.towers = g.towers.filter(t => t.side === 0 && t.wall); { const a = put(g, 1, '전사', 400), x0 = a.x; g.towers = []; step(g, 1); const slow = x0 - a.x; const g2 = newGame(); g2.towers = []; const b = put(g2, 1, '전사', 400); step(g2, 1); assert(slow < (400 - b.x) * 0.8, '장성: 둘레 적 느려짐'); }
+  g = withMark('성채', ...WALL); { const u = put(g, 0, '궁수', 225); assert(rngOf(g, u, U.궁수) > U.궁수.rng, '성채: 둘레 원거리 사거리'); const far = put(g, 0, '궁수', 900); assert.equal(rngOf(g, far, U.궁수), U.궁수.rng, '멀면 그대로'); }
+  g = withMark('방공망', ...WALL); g.towers = []; { const air = put(g, 1, '전투기', 230), gnd = put(g, 1, '강습보병', 230); step(g, 0.5); assert(air.hp < U.전투기.hp && gnd.hp === U.강습보병.hp, '방공망: 둘레 공중 적만 피해'); }
+  g = withMark('만국박람회장'); assert(g.sides[0].fx.upTime < 1, '만국박람회장: 업그레이드 시간도');
+  g = withMark('철도망'); assert(g.sides[0].fx.extra.length === 0 && g.sides[0].fx.speed > 1, '철도망: 이동만(생산 1기 더는 12-10 사용자가 뺌)');
+  g = withMark('대성당'); { const u = put(g, 0, '전함', 500, 0), w = put(g, 0, '궁수', 900); assert.equal(avOf(g, u), U.전함.av + g.sides[0].fx.avAll); assert(avOf(g, w) > U.궁수.av && !g.sides[0].fx.aura.length, '대성당: 모든 유닛 방어(전체) · 둘레 효과 없음'); }
+  assert.equal(LANDMARKS.length, 24); assert.deepEqual([0, 1, 2, 3].map(e => LANDMARKS.filter(k => BUILD[k].era === e).length), [5, 5, 7, 7], '랜드마크 고대 · 중세 5 · 산업 · 현대 7');
+  g = withMark('특수전사령부'); assert(g.sides[0].fx.stealth); g = withMark('우주센터'); assert(g.sides[0].fx.satellite); g = withMark('동인도무역센터'); assert(g.sides[0].fx.beaconGold > 0, '되살린 랜드마크');
 }
 // 랜드마크: 식량 0, 유닛을 내지 않으면 인구도 0
 for (const k of LANDMARKS) { const c = BUILD[k]; assert.equal(c.f, 0, k); if (!c.fx.spawn && !c.fx.perTurn) assert.equal(c.pop, 0, k); }

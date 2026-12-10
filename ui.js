@@ -16,13 +16,13 @@ const fog = document.createElement('canvas'); fog.width = VW; fog.height = VH; c
 const KO = { slash: '베기', thrust: '찌르기', crush: '충격', arrow: '화살', shot: '납탄', bullet: '총탄', auto: '연사', snipe: '저격', missile: '미사일', shell: '포탄', blast: '폭발', ap: '철갑', fire: '화염', tower: '타워', none: '무장갑', leather: '가죽', mail: '사슬갑', plate: '중갑', wood: '목조', steel: '강철', fort: '요새' };
 const SIDE_COL = ['#3b8cff', '#ff4a3a'];
 const towerPos = towerWorld;
-const unitPos = u => { const p = unitWorld(u); return { x: p.x, y: p.y - 51 + (u.id % 7) * 17 }; }; // 12-10: 그림이 커져 뭉침 → 더 벌림
+const unitPos = u => { const p = unitWorld(u); return u.off != null && !u.free ? p : { x: p.x, y: p.y - 36 + (u.id % 7) * 12 }; }; // 길 위 옆 자리는 sim 의 u.off(12-10). 상대 기지 안 · 옛 저장 판만 화면에서 흩음
 
 // ── 무대 맞추기 · 화면 좌표 ──
-let scale = 1, RES = 1; // RES: 캔버스 실제 픽셀 / 게임 픽셀 — 화면 확대 · 배율만큼 크게 그려야 안 뭉개짐(12-10 사용자: 건물이 뭉개져 보임)
+let scale = 1, RES = 1, frameMs = 16, RESCAP = 2; try { RESCAP = +localStorage.getItem("civwar-res") || 2; } catch (e) {} // RESCAP: 화질(2 · 1.5 · 1) — 위 막대의 fps 를 누르면 바뀜 // RES: 캔버스 실제 픽셀 / 게임 픽셀 — 화면 확대 · 배율만큼 크게 그려야 안 뭉개짐(12-10 사용자: 건물이 뭉개져 보임)
 function fit() {
   scale = Math.min(innerWidth / 1280, innerHeight / 720);
-  RES = Math.min(3, Math.max(1, scale * (devicePixelRatio || 1)));
+  RES = Math.min(RESCAP, Math.max(1, scale * (devicePixelRatio || 1))); // 2배 넘으면 그리는 양만 늘고 차이는 잘 안 보임
   cv.width = Math.round(VW * RES); cv.height = Math.round(VH * RES); cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
   Object.assign($('stage').style, { transformOrigin: 'center', transform: `translate(-50%,-50%) scale(${scale})` });
 }
@@ -37,6 +37,7 @@ const visible = (x, y) => vis.some(s => (s.x - x) ** 2 + (s.y - y) ** 2 < s.r * 
 
 // ── 돌리기 ──
 function loop(now) {
+  frameMs = frameMs * 0.9 + (now - last) * 0.1; // 화면 한 장 걸린 시간(위 막대에 fps 로)
   const real = Math.min(0.1, (now - last) / 1000);
   let dt = real * speed;
   last = now;
@@ -66,7 +67,7 @@ function pullLog() { // sim 은 마지막 8줄만 두므로 마지막 줄 문구
   const l = G.log[G.log.length - 1];
   if (l && l !== pullLog.prev) { pullLog.prev = l; notify(l.replace(/^\[\d+턴\] /, '')); }
 }
-function notify(text, err) { msgs.push({ text, t: performance.now(), err }); if (msgs.length > 6) msgs.shift(); }
+function notify(text, err) { if (err && typeof sfx === 'function') sfx('cancel', 0.7, 200); msgs.push({ text, t: performance.now(), err }); if (msgs.length > 6) msgs.shift(); }
 
 // ── 전장 그리기 ──
 // ── 땅 텍스처: 몬스터 오픈월드의 손그림 바닥(art/tex_*.png, 512px 반복). 불러오기 전에는 색으로 ──
@@ -85,11 +86,25 @@ function spr(name, side) {
   return SPR[k];
 }
 // 그림 테두리 그림자: 밝은 풀밭에 붙인 스티커처럼 보이지 않게(12-10 사용자: 허접해 보임)
+// 그릴 크기 그대로(화면 픽셀 1:1) 미리 만들어 둔 그림 — 큰 원본을 매 장면 줄여 그리는 게 가장 무거웠음(12-10 측정: 초당 17장).
+// 미리 만든 그림을 다시 줄여 그리면 더 느려짐(초당 4장) → 반드시 1:1 로. sh = 그림자 입히기(건물 · 나무), 유닛은 그림자 없이
+const SHC = new WeakMap();
+function sized(im, w, h, sh) {
+  let m = SHC.get(im); if (!m) SHC.set(im, m = {});
+  const p = sh ? 8 : 0, key = Math.round(w * RES) + (sh ? 's' : 'n');
+  let c = m[key]; if (c) return c;
+  c = m[key] = document.createElement('canvas'); c.width = Math.round((w + p * 2) * RES); c.height = Math.round((h + p * 2) * RES); c.pad = p;
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.scale(RES, RES);
+  if (sh) { x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = 5 * RES; x.shadowOffsetX = 2 * RES; x.shadowOffsetY = 3 * RES; }
+  x.drawImage(im, p, p, w, h); return c;
+}
+// 그림을 (가운데 아래 = 0,0) 에 w×h 로
+function blitShadowed(im, w, h, sh = true) { const c = sized(im, w, h, sh), p = c.pad; cx.drawImage(c, -w / 2 - p, -h - p, c.width / RES, c.height / RES); }
 const outline = () => { cx.shadowColor = 'rgba(0,0,0,.55)'; cx.shadowBlur = 5; cx.shadowOffsetX = 2; cx.shadowOffsetY = 3; };
 // 그림을 (x, 바닥 y) 에 세워 그림: 긴 쪽을 size 에 맞추고, flip 이면 좌우 뒤집기
 function drawSpr(im, x, y, size, flip, lift = 0) {
   const s = size / Math.max(im.width, im.height), w = im.width * s, h = im.height * s;
-  cx.save(); cx.translate(x, y - lift); if (flip) cx.scale(-1, 1); outline(); cx.drawImage(im, -w / 2, -h, w, h); cx.restore(); return h;
+  cx.save(); cx.translate(x, y - lift); if (flip) cx.scale(-1, 1); blitShadowed(im, w, h); cx.restore(); return h;
 }
 // ── 유닛 움직임(12-10 사용자: 그림이 미끄러지기만 함) — 정지 그림 한 장에 코드로 ──
 //  걷기: 통통 튀며 좌우로 기울기 · 기계: 덜컹 · 배: 출렁 · 공중: 떠서 흔들 + 헬기 · 프로펠러 날개 회전
@@ -97,7 +112,10 @@ function drawSpr(im, x, y, size, flip, lift = 0) {
 const ANIM = new Map(), GHOSTS = [];
 // 이펙트: 몬스터 오픈월드의 8칸 줄 그림(art/fx, 128px × 8)을 한 번 틀고 사라짐
 const FXS = [], FXIM = {};
-function fxAdd(name, x, y, size, flip) { if (FXS.length < 150) FXS.push({ name, x, y, size, flip, t0: performance.now() }); }
+function fxAdd(name, x, y, size, flip) {
+  if (FXS.length < 150) FXS.push({ name, x, y, size, flip, t0: performance.now() });
+  const q = FX_SND[name]; if (q && x > cam.x && x < cam.x + VW && y > cam.y && y < cam.y + VH) sfx(q[0], q[1], q[2]); // 화면 안에서 터진 것만 소리
+}
 function drawFx(now) {
   for (let i = FXS.length - 1; i >= 0; i--) {
     const e = FXS[i], fr = Math.floor((now - e.t0) / 55);
@@ -150,7 +168,7 @@ function drawUnit(u, d, im, p, now, hit) {
   const s = size / Math.max(im.width, im.height), w = im.width * s, h = im.height * s;
   cx.save(); cx.translate(p.x + dx, p.y + 10 + dy - lift); cx.rotate(rot); if (u.side) cx.scale(-1, 1);
   if (hit) cx.filter = 'brightness(2.2)';
-  outline(); cx.drawImage(im, -w / 2, -h, w, h); cx.filter = 'none'; cx.shadowColor = 'transparent';
+  blitShadowed(im, w, h, false); cx.filter = 'none'; // 유닛은 그림자 없이(12-10 사용자) — 발밑 팀 색 원만
   if (ROTOR.test(u.type)) { // 회전날개: 위에서 본 흐린 원판 + 도는 날개 둘
     const ry = -h * 0.93, rw = w * 0.62, ang = now / 18;
     cx.fillStyle = 'rgba(40,40,40,.18)'; cx.beginPath(); cx.ellipse(w * 0.04, ry, rw, rw * 0.22, 0, 0, 7); cx.fill();
@@ -256,13 +274,15 @@ function draw() {
     cx.globalAlpha = b.done ? 1 : 0.55;
     const bim = spr(bldSprite(b), s.i);
     if (bim) { // 그림: 칸보다 조금 크게, 바닥을 칸 아래에 맞춤 (둥근 바닥 그림자는 떠 보여서 뺌 — 12-10 사용자)
-      drawSpr(bim, ox + BS / 2, oy + BS + 4, b.cat === 'landmark' ? BS * 1.8 : BS * 1.38, false);
+      drawSpr(bim, ox + BS / 2, oy + BS + 4, b.cat === 'landmark' ? (BUILD[b.kind].wall ? BS * 1.8 : BS * 2.1) : BS * 1.38, false);
       if (b.lv > 1) { cx.fillStyle = '#ffd34a'; cx.font = 'bold 12px sans-serif'; cx.textAlign = 'right'; cx.fillText('Lv' + b.lv, ox + BS - 4, oy + 14); cx.textAlign = 'left'; }
     } else {
       cx.fillStyle = 'rgba(0,0,0,.25)'; cx.fillRect(ox + 4, oy + 6, BS - 4, BS - 4);     // 그림자
       cx.fillStyle = SIDE_COL[s.i]; cx.fillRect(ox + 2, oy + BS - 6, BS - 4, 4);           // 편 색 띠
       bldArt(b, s, ox, oy);
     }
+    { const gt = glow.get(b.id), k = gt ? (performance.now() - gt) / 1200 : 1; // 완료 반응: 금빛 고리가 퍼지며 사라짐
+      if (k < 1) { cx.strokeStyle = `rgba(255,220,90,${1 - k})`; cx.lineWidth = 4; cx.beginPath(); cx.ellipse(ox + BS / 2, oy + BS - 6, 46 + k * 40, 20 + k * 18, 0, 0, 7); cx.stroke(); cx.lineWidth = 1; } }
     if (!b.on) { cx.fillStyle = 'rgba(30,30,30,.6)'; cx.fillRect(ox, oy, BS, BS); cx.fillStyle = '#fff'; cx.font = 'bold 13px sans-serif'; cx.textAlign = 'center'; cx.fillText('꺼짐', ox + BS / 2, oy + BS / 2 + 5); cx.textAlign = 'left'; }
     cx.globalAlpha = 1;
     labels.push([b.type || (BUILD[b.kind].name || b.kind), ox + BS / 2, oy + BS + 14]);
@@ -286,6 +306,18 @@ function draw() {
     }
     hpBar(p.x - 16, p.y - 68, 32, t.hp / t.max);
     if (sel && sel.k === 'tower' && sel.id === t.id) ring(p.x, p.y + 6, 26, 22);
+    } });
+  }
+  // 일꾼: 건물 · 타워와 같은 y 순서 줄에(건물 앞이면 위에, 뒤면 가려짐)
+  for (const w of G.workers) {
+    if (w.side === AI && !visible(w.x, w.y)) continue;
+    things.push({ y: w.y + 14, f: () => {
+    const wim = spr(`w_${w.inv ? 'inventor' : 'worker'}_${w.era}`, w.side);
+    if (wim) drawSpr(wim, w.x, w.y + 14, 72, (w.tx != null ? w.tx < w.x : !!w.side));
+    else { cx.fillStyle = w.inv ? '#b070d0' : w.side ? '#e0a080' : '#d8c070'; cx.beginPath(); cx.arc(w.x, w.y, w.era ? 11 : 9, 0, 7); cx.fill(); }
+    if (wim) {} else if (w.inv) { cx.fillStyle = '#fff'; cx.font = 'bold 10px sans-serif'; cx.textAlign = 'center'; cx.fillText('발', w.x, w.y + 4); cx.textAlign = 'left'; } // 발명가
+    else { cx.fillStyle = '#6b4a2a'; cx.fillRect(w.x + 5, w.y - 10, 3, 14); } // 일꾼 망치
+    if (sel && sel.k === 'workers' && sel.ids.includes(w.id)) ring(w.x, w.y + 12, wim ? 24 : 14, wim ? 14 : 10);
     } });
   }
   things.sort((a, b) => a.y - b.y); for (const t of things) t.f();
@@ -328,27 +360,21 @@ function draw() {
     if (sh.aoe && k > 0.85) { cx.strokeStyle = 'rgba(255,160,60,.6)'; cx.beginPath(); cx.arc(sh.to.x, sh.to.y, sh.aoe * PX, 0, 7); cx.stroke(); }
   }
   drawFx(now);
-  // 일꾼
-  for (const w of G.workers) {
-    if (w.side === AI && !visible(w.x, w.y)) continue;
-    const wim = spr(`w_${w.inv ? 'inventor' : 'worker'}_${w.era}`, w.side);
-    if (wim) drawSpr(wim, w.x, w.y + 14, 72, (w.tx != null ? w.tx < w.x : !!w.side));
-    else { cx.fillStyle = w.inv ? '#b070d0' : w.side ? '#e0a080' : '#d8c070'; cx.beginPath(); cx.arc(w.x, w.y, w.era ? 11 : 9, 0, 7); cx.fill(); }
-    if (wim) {} else if (w.inv) { cx.fillStyle = '#fff'; cx.font = 'bold 10px sans-serif'; cx.textAlign = 'center'; cx.fillText('발', w.x, w.y + 4); cx.textAlign = 'left'; } // 발명가
-    else { cx.fillStyle = '#6b4a2a'; cx.fillRect(w.x + 5, w.y - 10, 3, 14); } // 일꾼 망치
-    if (sel && sel.k === 'workers' && sel.ids.includes(w.id)) ring(w.x, w.y + 12, wim ? 24 : 14, wim ? 14 : 10);
-  }
+  if (order) { const k = (performance.now() - order.t) / 450; if (k >= 1) order = null; else { cx.strokeStyle = `rgba(90,255,90,${1 - k})`; cx.lineWidth = 2; cx.beginPath(); cx.ellipse(order.x, order.y, 22 * (1 - k * 0.6), 11 * (1 - k * 0.6), 0, 0, 7); cx.stroke(); cx.lineWidth = 1; } } // 명령 내린 자리
   // 짓기 자리 미리 보기
   if (placing && mouse.in && mouse.y >= 0 && mouse.y <= VH) {
     const p = snap(toWorld(mouse)), ok = !placeOk(G, ME, placing, p.x, p.y);
-    cx.fillStyle = ok ? 'rgba(80,255,80,.35)' : 'rgba(255,60,60,.35)'; cx.fillRect(p.x, p.y, BS, BS);
-    cx.strokeStyle = ok ? '#5f5' : '#f55'; cx.strokeRect(p.x, p.y, BS, BS);
+    const ft = foot(placing, p.x, p.y); // 랜드마크는 4×4칸
+    cx.fillStyle = ok ? 'rgba(80,255,80,.35)' : 'rgba(255,60,60,.35)'; cx.fillRect(ft.x0, ft.y0, ft.x1 - ft.x0, ft.y1 - ft.y0);
+    cx.strokeStyle = ok ? '#5f5' : '#f55'; cx.strokeRect(ft.x0, ft.y0, ft.x1 - ft.x0, ft.y1 - ft.y0);
   }
   cx.restore();
-  // 안개: 지금 보이는 곳만 밝게
+  // 안개: 지금 보이는 곳만 밝게 — 0.1초마다만 다시 만듦(후반에 시야가 많아 매 장면은 무거움). 화면을 움직이면 바로
+  if (performance.now() - fogT > 100 || cam.x !== fogCam.x || cam.y !== fogCam.y) { fogT = performance.now(); fogCam.x = cam.x; fogCam.y = cam.y;
   fx.globalCompositeOperation = 'source-over'; fx.clearRect(0, 0, VW, VH); fx.fillStyle = 'rgba(0,0,0,.62)'; fx.fillRect(0, 0, VW, VH);
   fx.globalCompositeOperation = 'destination-out';
   for (const s of vis) { const gr = fx.createRadialGradient(s.x - cam.x, s.y - cam.y, s.r * 0.7, s.x - cam.x, s.y - cam.y, s.r); gr.addColorStop(0, '#000'); gr.addColorStop(1, 'rgba(0,0,0,0)'); fx.fillStyle = gr; fx.beginPath(); fx.arc(s.x - cam.x, s.y - cam.y, s.r, 0, 7); fx.fill(); }
+  }
   cx.drawImage(fog, 0, 0);
   if (drag) { cx.strokeStyle = '#3f3'; cx.strokeRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0); }
   $('over').style.display = G.over ? 'flex' : 'none';
@@ -466,11 +492,15 @@ function buffsOf(u) {
     const c = BUILD[b.kind], x = c.fx, at = { x: b.wx + BS / 2, y: b.wy + BS / 2 }, nm = c.name || b.kind;
     for (const a of x.atk || []) if (matchF(d, a.f)) out.push(`${nm} 공격 +${pc(a.m)}%`);
     if (x.steal && matchF(d, x.steal.f)) out.push(`${nm} 흡혈 ${Math.round(x.steal.r * 100)}%`);
+    if (x.avAll) out.push(`${nm} 방어 +${x.avAll}`);
+    if (x.regen) out.push(`${nm} 회복 초당 ${Math.round(x.regen * 1000) / 10}%`);
     if (x.speed && !d.air && !d.ship) out.push(`${nm} 이동 +${pc(x.speed)}%`);
     if (x.landing && u.landed) out.push(`${nm} 상륙 회복`);
     for (const a of x.aura || []) {
       if (a.tower || !near(at, p, a.r)) continue;
       if (a.atk && matchF(d, a.atk.f)) out.push(`${nm} 둘레 공격 +${pc(a.atk.m)}%`);
+      if (a.av) out.push(`${nm} 둘레 방어 +${a.av}`);
+      if (a.rngAdd && d.rng > 60) out.push(`${nm} 둘레 사거리 +${a.rngAdd}`);
       if (a.heal && (!a.f || matchF(d, a.f))) out.push(`${nm} 둘레 초당 회복 ${a.heal}`);
     }
   }
@@ -524,7 +554,7 @@ function saveGame() { try { localStorage.setItem('civwar-save', JSON.stringify({
 function loadGame() {
   let j = null; try { j = localStorage.getItem('civwar-save'); } catch (e) {}
   if (!j) return notify('저장한 판이 없습니다', true);
-  const o = JSON.parse(j); G = unpackGame(o.g); seen.clear(); for (const x of o.seen) seen.add(x);
+  const o = JSON.parse(j); G = unpackGame(o.g); for (const s of G.sides) s.bld = s.bld.filter(b => BUILD[b.kind]); for (const k of Object.keys(G.marks)) if (!BUILD[k]) delete G.marks[k]; G.sides.forEach(recalcFx); // 없어진 랜드마크(12-10: 34 → 20) seen.clear(); for (const x of o.seen) seen.add(x);
   sel = null; placing = null; msgs.length = 0; hpWatch.clear(); lastTurn = G.turn; notify('불러왔습니다');
 }
 let AC = null; // 소리는 첫 클릭 뒤부터(브라우저 규칙)
@@ -535,9 +565,38 @@ function beep(freq, dur = 0.12, type = 'sine', vol = 0.07, when = 0) {
   o.type = type; o.frequency.value = freq; gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(gn).connect(AC.destination); o.start(t); o.stop(t + dur);
 }
+// 소리(12-10): 몬스터 오픈월드에서 쓰던 CC0 곡 · 효과음(audio/*.mp3 — 출처는 하는 법 화면). 브라우저 규칙으로 첫 클릭 뒤부터 남
+const SND = {}, sndT = {}, VOL = { m: 0.35, s: 0.6 }; try { Object.assign(VOL, JSON.parse(localStorage.getItem('civwar-vol') || '{}')); } catch (e) {}
+function sfx(name, vol = 1, gap = 90) { // 같은 소리는 gap(ms) 안에 다시 내지 않음
+  const now = performance.now(); if (!AC || !VOL.s || now - (sndT[name] || 0) < gap) return; sndT[name] = now;
+  const a = (SND[name] = SND[name] || new Audio('audio/s_' + name + '.mp3')).cloneNode(); a.volume = Math.min(1, vol * VOL.s); a.play().catch(() => {});
+}
+let music = null, musicKey = '';
+function setMusic(key) { // m_ = 되풀이 곡, j_ = 한 번
+  if (key === musicKey) return; musicKey = key; if (music) music.pause(); music = null; if (!key) return;
+  music = new Audio('audio/' + key + '.mp3'); music.loop = key[0] === 'm'; music.volume = VOL.m; if (AC && VOL.m) music.play().catch(() => {});
+}
+addEventListener('pointerdown', () => { if (music && music.paused && VOL.m) music.play().catch(() => {}); });
+const FX_SND = { explosion: ['boom', 0.5, 160], hit_slash: ['hit', 0.3, 130], hit_normal: ['hit', 0.25, 130], hit_steel: ['shot', 0.3, 130] }; // 화면 안 이펙트에 붙는 소리
+const glow = new Map(), bldState = new Map(); // 7) 완료 반응: 건물 id → 빛나기 시작한 때 · 지난 상태
 const pings = [], hpWatch = new Map(); let lastTurn = 1, lastHit = 0, lastRaid = 0;
 function watchAlerts(now) {
-  if (G.turn !== lastTurn) { lastTurn = G.turn; beep(784, 0.1); beep(1047, 0.18, 'sine', 0.07, 0.1); } // 턴 정산: 동전 소리
+  if (G.turn !== lastTurn) { lastTurn = G.turn; sfx('coin', 0.8); } // 턴 정산: 동전 소리
+  setMusic($('title').style.display === 'flex' ? 'm_menu' : G.over ? (G.over.winner === ME ? 'j_win' : '') : G.sides[ME].era >= 2 ? 'm_late' : 'm_early');
+  // 7) 내 건물의 완성 · 업그레이드 · 연구가 끝나면 소리 + 건물 둘레 금빛 고리(12-10: 글 한 줄로만 지나가 놓쳤음)
+  const live = new Set();
+  for (const b of G.sides[ME].bld) {
+    live.add(b.id);
+    const cur = [b.done ? 'D' : 'B', b.up ? 'U' : '', b.cur ? b.cur.key : ''].join('|'), prev = bldState.get(b.id); bldState.set(b.id, cur);
+    if (!prev || prev === cur) continue;
+    const [pd, pu, pc] = prev.split('|'), [cd, cu, cc] = cur.split('|');
+    const built = pd === 'B' && cd === 'D', upped = pu === 'U' && !cu, learned = pc && pc !== cc;
+    if (!built && !upped && !learned) continue;
+    glow.set(b.id, now); sfx('done', 0.9, 250);
+    if (built && b.cat !== 'landmark') notify('완성: ' + (BUILD[b.kind].name || b.kind)); // 랜드마크 · 연구는 sim 이 알림
+    if (upped) notify('업그레이드 완료: ' + (b.type || BUILD[b.kind].name));
+  }
+  for (const id of bldState.keys()) if (!live.has(id)) { bldState.delete(id); glow.delete(id); sfx('crumble', 0.8, 400); } // 내 건물이 부서짐
   const mine = [...G.towers.filter(t => t.side === ME).map(t => [t.id, t.hp, towerPos(t)]), ...G.sides[ME].bld.filter(b => b.done).map(b => [b.id, b.hp, { x: b.wx + BS / 2, y: b.wy + BS / 2 }]), ['base', G.sides[ME].baseHp, BASE_POS[ME]]];
   for (const [id, hp, p] of mine) {
     const prev = hpWatch.get(id); hpWatch.set(id, hp);
@@ -573,7 +632,9 @@ function hpBar(x, y, w, r, h = 3) {
 
 // ── 미니맵 (누르면 그곳으로) ──
 const MS = Math.min(230 / W, 156 / H); // 미니맵 배율(지도 비율 그대로)
+let fogT = 0, miniT = 0; const fogCam = { x: -1, y: -1 };
 function drawMini() {
+  if (performance.now() - miniT < 150) return; miniT = performance.now(); // 미니맵은 0.15초마다
   mx.fillStyle = '#1e3318'; mx.fillRect(0, 0, 230, 156);
   mx.fillStyle = '#10294d'; mx.fillRect(0, 0, 230, COAST * MS);
   for (const r of SHALLOW) { mx.fillStyle = '#2b7a86'; mx.fillRect(r.x0 * MS, r.y0 * MS, (r.x1 - r.x0) * MS, (r.y1 - r.y0) * MS); }
@@ -599,8 +660,8 @@ addEventListener('mouseup', () => { miniDown = false; });
 // ── 위 메뉴 줄 · 점수판 · 알림 ──
 function renderTop() {
   const s = G.sides[ME];
-  set('topbar', `<span class="mb" data-a="new">메뉴</span><span class="mb" data-a="speed">속도 ×${speed}</span>
-    <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="grow"></span>
+  set('topbar', `<span class="mb" data-a="new">메뉴</span>${(n => `<span class="mb" data-a="idle" title="F8 · Tab" style="${n ? 'color:#ffe36a;border-color:#ffd34a' : 'opacity:.45'}">쉬는 일꾼 ${n}</span>`)(idleWorkers().length)}<span class="mb" data-a="speed">속도 ×${speed}</span>
+    <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="mb" data-a="snd">소리 ${VOL.m ? '전부' : VOL.s ? '효과음' : '끔'}</span><span class="mb" data-a="q" title="누르면 화질을 낮춰 빨라집니다">${Math.round(1000 / frameMs)}fps · 화질 ${RESCAP === 2 ? "상" : RESCAP === 1.5 ? "중" : "하"}</span><span class="grow"></span>
     <div class="res"><span><i>금</i>${s.gold}</span><span><i>식량</i>${s.food}</span><span style="color:${popUsed(G, s) > popCap(s) ? '#ff4a3a' : 'inherit'}"><i>인구</i>${popUsed(G, s)}/${popCap(s)}</span></div>
     <span class="up">유지비 없음</span>`);
   const left = Math.max(0, Math.ceil(G.turnLen - G.t));
@@ -614,8 +675,6 @@ function renderBoard() {
     <tr><th>플레이어 이름</th><th>금</th><th>식량</th><th>최근수입</th><th>수입총계</th><th>테크</th></tr>
     ${row(G.sides[0], '나')}${row(G.sides[1], '컴퓨터')}
     <tr class="ex"><td>점령지</td><td colspan="5">해상 ${own[0]} · 중앙 ${own[1]} · 하단 ${own[2]}</td></tr>
-    <tr class="ex"><td>적 유닛(보이는 것)</td><td colspan="5">${foeTxt(G.units.filter(u => u.side === AI && (p => visible(p.x, p.y))(unitPos(u))).map(u => u.type))}</td></tr>
-    <tr class="ex"><td>적 생산(본 것)</td><td colspan="5">${foeTxt(G.sides[AI].bld.filter(b => b.type && seen.has(b.id)).map(b => b.type))}</td></tr>
     <tr class="ex"><td>총 진행 시간</td><td colspan="2">${hms}</td><td colspan="2">현재 턴</td><td>${G.turn}</td></tr></table>`);
 }
 function renderMsgs() {
@@ -667,7 +726,7 @@ function commands() {
     if (b.cat === 'prod' && b.done) {
       const ons = list.filter(x => x.on && !x.up), offs = list.filter(x => !x.on);
       if (ons.length) for (const n of U[b.type].next || []) { // 여럿이면 차례로, 돈이 모자라면 되는 만큼만
-        const c = upCost(b, n), lock = unitLock(s, n);
+        const c = upCost(b, n, s), lock = unitLock(s, n);
         cmds.push({ icon: 'u_' + n, label: `${lock ? '🔒' : '→'} ${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
           tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small><br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
       }
@@ -727,7 +786,7 @@ function renderConsole() {
   let h = '';
   for (let i = 0; i < 12; i++) {
     const c = cmdList[i];
-    h += c ? `<div class="c ${c.ok ? '' : 'dis'} ${c.red ? 'red' : ''}" data-i="${i}" style="position:relative${c.icon ? `;background:linear-gradient(rgba(10,14,22,.05) 40%,rgba(8,12,20,.85)),url(art/sprites/${encodeURIComponent(c.icon)}.webp) center/contain no-repeat,#1a2230;text-shadow:0 0 3px #000,0 1px 2px #000` : ''}"><i style="position:absolute;left:3px;top:1px;font-size:9px;font-style:normal;color:#8c7a45">${HOTKEYS[i]}</i>${c.label}<small>${c.sub}</small></div>` : '<div class="c empty"></div>';
+    h += c ? `<div class="c ${c.ok ? '' : 'dis'} ${c.red ? 'red' : ''}" data-i="${i}" style="position:relative"><i style="position:absolute;left:3px;top:1px;font-size:9px;font-style:normal;color:#8c7a45">${HOTKEYS[i]}</i>${c.icon ? `<img class="ci" src="art/sprites/${encodeURIComponent(c.icon)}.webp" alt="" onerror="this.remove()">` : ''}<span class="ct">${c.label}<small>${c.sub}</small></span></div>` : '<div class="c empty"></div>';
   }
   set('cmd', h);
   set('info', infoHtml());
@@ -736,7 +795,7 @@ function infoHtml() {
   const sideSpr = (n, side) => side ? n + '_r' : n;
   const box = (ch, col, nm, lines, hp, img) => `<div id="portrait" style="background:${img ? 'radial-gradient(#3a4660,#10141c)' : col}">${img ? `<img src="art/sprites/${encodeURIComponent(img)}.webp" style="max-width:96%;max-height:96%" onerror="this.replaceWith('${ch}')">` : ch}</div><div class="body"><div class="nm">${nm}</div>${lines.map(l => `<div class="ln">${l}</div>`).join('')}${hp ? `<div class="hp">${hp}</div>` : ''}</div>`;
   if (placing) return box('+', '#333', `${BUILD[placing].name} 지을 자리`, ['초록 칸을 눌러 짓습니다 · 오른쪽 클릭이나 Esc 로 그만두기', BUILD[placing].desc]);
-  if (!sel) return box('?', '#222', '', ['일꾼을 눌러(끌어서 여럿) 고르면 건물을 지을 수 있습니다', '본진을 누르면 일꾼을 뽑습니다', '화면 이동: 방향키 · WASD · 화면 가장자리 · 미니맵']);
+  if (!sel) return box('?', '#222', '', ['일꾼을 눌러(끌어서 여럿) 고르면 건물을 지을 수 있습니다', '본진을 누르면 일꾼을 뽑습니다', '화면 이동: 방향키 · WASD · 화면 가장자리 · 미니맵 · 가운데 단추로 끌기', '터치: 끌면 화면 이동 · 길게 누르면 일꾼 명령(이동 · 수리) · 두 번 톡 = 같은 건물 모두']);
   if (sel.k === 'workers') {
     const ws = myWorkers();
     const nm = ws[0] ? workerKind(ws[0]).name : '일꾼';
@@ -783,7 +842,10 @@ function infoHtml() {
 
 // ── 입력 ──
 function pick(wp) {
-  for (const w of G.workers) if (w.side === ME && Math.hypot(w.x - wp.x, w.y - wp.y) < 14) return { k: 'workers', ids: [w.id] };
+  { let hit = null; // 일꾼 그림(72px) 전체 — 겹쳐 서 있으면 앞(아래)에 그려진 일꾼(12-10: 목록 앞 일꾼이 잡혀 엉뚱한 일꾼이 골라졌음)
+    for (const w of G.workers) if (w.side === ME && Math.abs(w.x - wp.x) < 22 && wp.y > w.y - 62 && wp.y < w.y + 18 && (!hit || w.y > hit.y)) hit = w;
+    if (hit) return { k: 'workers', ids: [hit.id] }; }
+  for (const b of G.sides[ME].bld) if (wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS) return { k: 'bld', side: ME, id: b.id }; // 내 건물 칸 안이면 건물 먼저(12-10 조작감)
   { // 유닛: 그려진 그림 상자 안이면(12-10 사용자: 고르기 힘듦) — 겹치면 앞(아래)에 그려진 것, 그다음 가까운 것
     let best = null, bd = 1e9;
     for (const u of G.units) { const p = unitPos(u); if (!(u.side === ME || visible(p.x, p.y))) continue;
@@ -791,20 +853,35 @@ function pick(wp) {
       if (wp.x < p.x - half || wp.x > p.x + half || wp.y < top - 4 || wp.y > p.y + 16) continue;
       const dd = Math.hypot(p.x - wp.x, (p.y + top) / 2 - wp.y) - p.y * 0.01; if (dd < bd) { bd = dd; best = u; } }
     if (best) return { k: 'unit', id: best.id }; }
-  for (const s of G.sides) for (const b of s.bld) if ((s.i === ME || seen.has(b.id)) && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS) return { k: 'bld', side: s.i, id: b.id };
-  for (const t of G.towers) { const p = towerPos(t); if ((t.side === ME || visible(p.x, p.y)) && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30) return { k: 'tower', id: t.id }; }
-  for (const s of [0, 1]) { const p = BASE_POS[s]; if ((s === ME || seen.has('base')) && Math.abs(p.x - wp.x) < 80 && Math.abs(p.y - wp.y) < 80) return { k: 'base', side: s }; }
+  { // 건물: 그림은 칸보다 위로 솟음 — 칸 + 위쪽 지붕까지. 겹치면 앞(아래)에 그려진 것
+    let hit = null;
+    for (const s of G.sides) for (const b of s.bld) { const ft = foot(b.kind, b.wx, b.wy), up = b.cat === 'landmark' ? 10 : 34, side = b.cat === 'landmark' ? 0 : 12;
+      if ((s.i === ME || seen.has(b.id)) && wp.x >= ft.x0 - side && wp.x <= ft.x1 + side && wp.y >= ft.y0 - up && wp.y <= ft.y1 + 6 && (!hit || b.wy > hit.b.wy)) hit = { b, side: s.i }; }
+    if (hit) return { k: 'bld', side: hit.side, id: hit.b.id };
+  }
+  for (const t of G.towers) { const p = towerPos(t); if ((t.side === ME || visible(p.x, p.y)) && Math.abs(p.x - wp.x) < 30 && wp.y > p.y - 64 && wp.y < p.y + 26) return { k: 'tower', id: t.id }; } // 타워 그림(86px)
+  for (const s of [0, 1]) { const p = BASE_POS[s]; if ((s === ME || seen.has('base')) && Math.abs(p.x - wp.x) < 135 && wp.y > p.y - 150 && wp.y < p.y + 95) return { k: 'base', side: s }; } // 도시 그림(290px)
   return null;
 }
+const idleWorkers = () => G.workers.filter(w => w.side === ME && !w.job && !w.fix && w.tx == null);
+let idleI = 0;
+function nextIdle() { // 다음 쉬는 일꾼을 고르고 화면 가운데로
+  const ws = idleWorkers(); if (!ws.length) return notify('쉬는 일꾼이 없습니다');
+  const w = ws[idleI++ % ws.length]; sel = { k: 'workers', ids: [w.id] }; placing = null;
+  cam.x = Math.max(0, Math.min(W - VW, w.x - VW / 2)); cam.y = Math.max(0, Math.min(H - VH + 120, w.y - VH / 2)); renderConsole();
+}
+function placeAt(p, keep) { // 자리 정하기: 고른 일꾼 가운데 첫 번째가 가서 짓는다
+  const wp = snap(toWorld(p)), w = myWorkers()[0];
+  const r = w ? startBuild(G, ME, placing, wp.x, wp.y, w.id) : '일꾼을 먼저 고르세요';
+  if (typeof r === 'string') notify(r, true); else if (!keep) placing = null;
+  renderConsole();
+}
+let pan = null; // 화면 끌어 옮기기(마우스 가운데 단추 · 터치)
 cv.addEventListener('mousedown', e => {
-  if (e.button !== 0) return;
   const p = toCanvas(e);
-  if (placing) { // 자리 정하기: 고른 일꾼 가운데 첫 번째가 가서 짓는다
-    const wp = snap(toWorld(p)), w = myWorkers()[0];
-    const r = w ? startBuild(G, ME, placing, wp.x, wp.y, w.id) : '일꾼을 먼저 고르세요';
-    if (typeof r === 'string') notify(r, true); else if (!e.shiftKey) placing = null;
-    renderConsole(); return;
-  }
+  if (e.button === 1) { pan = { x: p.x, y: p.y, cx: cam.x, cy: cam.y }; e.preventDefault(); return; }
+  if (e.button !== 0) return;
+  if (placing) return placeAt(p, e.shiftKey);
   drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
 });
 addEventListener('mousemove', e => {
@@ -813,33 +890,63 @@ addEventListener('mousemove', e => {
   mouse.in = mouse.sx >= 0 && mouse.sx <= 1280 && mouse.sy >= 0 && mouse.sy <= 720;
   mouse.x = p.x; mouse.y = p.y;                                                                     // 전장 좌표: 짓기 미리 보기
   if (drag) { drag.x1 = p.x; drag.y1 = p.y; }
+  if (pan) { cam.x = pan.cx - (p.x - pan.x); cam.y = pan.cy - (p.y - pan.y); }
 });
 addEventListener('mouseup', e => {
+  pan = null;
   if (!drag) return;
   const d = drag; drag = null;
-  if (Math.abs(d.x1 - d.x0) < 6 && Math.abs(d.y1 - d.y0) < 6) sel = pick(toWorld({ x: d.x1, y: d.y1 }));
+  if (Math.abs(d.x1 - d.x0) < 14 && Math.abs(d.y1 - d.y0) < 14) sel = pick(toWorld({ x: d.x0, y: d.y0 })); // 누른 자리 기준 · 손이 살짝 움직여도 클릭
   else { // 끌어서 고르기는 일꾼만
     const a = toWorld({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1) }), b = toWorld({ x: Math.max(d.x0, d.x1), y: Math.max(d.y0, d.y1) });
     const ids = G.workers.filter(w => w.side === ME && w.x >= a.x && w.x <= b.x && w.y >= a.y && w.y <= b.y).map(w => w.id);
-    sel = ids.length ? { k: 'workers', ids } : null;
+    if (ids.length) sel = { k: 'workers', ids }; // 아무도 안 잡히면 고른 것을 그대로 둠
   }
   renderConsole();
 });
 // 더블클릭: 내 같은 건물을 모두 고른다(생산 건물은 지금 내는 유닛까지, 마을 건물은 단계까지 같은 것)
-cv.addEventListener('dblclick', e => {
-  const p = pick(toWorld(toCanvas(e)));
+cv.addEventListener('dblclick', e => selectSame(toWorld(toCanvas(e))));
+function selectSame(wp) {
+  const p = pick(wp);
   if (!p || p.k !== 'bld' || p.side !== ME) return;
   const s = G.sides[ME], b = s.bld.find(x => x.id === p.id);
   if (!b || !b.done) return;
   const ids = s.bld.filter(x => x.done && x.kind === b.kind && x.type === b.type && (x.lv || 1) === (b.lv || 1)).map(x => x.id); // 1단계 농장은 1단계끼리(12-10 사용자)
   sel = { k: 'bld', side: ME, id: b.id, ids };
   renderConsole();
-});
-cv.addEventListener('contextmenu', e => {
-  e.preventDefault();
+}
+// ── 터치(12-10): 끌면 화면 이동 · 톡 = 고르기/짓기 · 두 번 톡 = 같은 건물 모두 · 길게 누르기 = 오른쪽 클릭 ──
+let touch = null, lastTap = 0;
+cv.addEventListener('touchstart', e => {
+  e.preventDefault(); if (e.touches.length !== 1) { touch = null; return; }
+  const p = toCanvas(e.touches[0]);
+  touch = { x: p.x, y: p.y, cx: cam.x, cy: cam.y, moved: false, long: false,
+    timer: setTimeout(() => { if (touch && !touch.moved) { touch.long = true; commandAt(toWorld(p)); } }, 450) };
+}, { passive: false });
+cv.addEventListener('touchmove', e => {
+  e.preventDefault(); if (!touch || e.touches.length !== 1) return;
+  const p = toCanvas(e.touches[0]);
+  if (!touch.moved && Math.hypot(p.x - touch.x, p.y - touch.y) > 10) { touch.moved = true; clearTimeout(touch.timer); }
+  if (touch.moved) { cam.x = touch.cx - (p.x - touch.x); cam.y = touch.cy - (p.y - touch.y); mouse.in = false; }
+  mouse.x = p.x; mouse.y = p.y;
+}, { passive: false });
+cv.addEventListener('touchend', e => {
+  e.preventDefault(); if (!touch) return;
+  const t = touch; touch = null; clearTimeout(t.timer);
+  if (t.moved || t.long) return;
+  const p = { x: t.x, y: t.y }, now = performance.now();
+  if (placing) return placeAt(p, false);
+  if (now - lastTap < 320) { lastTap = 0; return selectSame(toWorld(p)); }
+  lastTap = now; sel = pick(toWorld(p)); renderConsole();
+}, { passive: false });
+mini.addEventListener('touchstart', e => { e.preventDefault(); miniGo(e.touches[0]); }, { passive: false });
+mini.addEventListener('touchmove', e => { e.preventDefault(); miniGo(e.touches[0]); }, { passive: false });
+let order = null; // 방금 내린 명령 자리(잠깐 초록 원으로)
+cv.addEventListener('contextmenu', e => { e.preventDefault(); commandAt(toWorld(toCanvas(e))); });
+function commandAt(wp) { // 오른쪽 클릭 · 길게 누르기: 짓기 그만두기 / 일꾼 이동 · 돕기 · 수리
   if (placing) { placing = null; renderConsole(); return; }
   const ws = myWorkers(); if (!ws.length) return;
-  const wp = toWorld(toCanvas(e));
+  order = { x: wp.x, y: wp.y, t: performance.now() }; sfx('select', 0.7, 60);
   const b = G.sides[ME].bld.find(b => !b.done && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS);
   // 내 타워 · 다 지은 건물 · 도시를 오른쪽 클릭하면 수리
   const t = G.towers.find(t => { const p = towerPos(t); return t.side === ME && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30; });
@@ -851,13 +958,15 @@ cv.addEventListener('contextmenu', e => {
     else moveWorker(G, ME, w.id, wp.x + (i % 3) * 20, wp.y + Math.floor(i / 3) * 20);
   });
   renderConsole();
-});
-addEventListener('keydown', e => { const hk = HOTKEYS.indexOf(e.key); if (hk >= 0) $('cmd').querySelector(`[data-i="${hk}"]`)?.click(); if (e.key === ' ') { paused = !paused; e.preventDefault(); } keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (e.key === 'Escape') { placing = null; renderConsole(); } });
+}
+addEventListener('keydown', e => { const hk = HOTKEYS.indexOf(e.key); if (hk >= 0) $('cmd').querySelector(`[data-i="${hk}"]`)?.click(); if (e.key === ' ') { paused = !paused; e.preventDefault(); } keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (e.key === 'Escape') { placing = null; renderConsole(); } if (e.key === 'F8' || e.key === 'Tab') { e.preventDefault(); nextIdle(); } });
 addEventListener('keyup', e => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
 $('stage').addEventListener('mouseleave', () => { mouse.in = false; });
 $('cmd').addEventListener('click', e => {
   const el = e.target.closest('[data-i]'); if (!el) return;
-  const c = cmdList[+el.dataset.i]; if (!c || !c.ok) return;
+  const c = cmdList[+el.dataset.i]; if (!c) return;
+  if (!c.ok) return notify(c.label.startsWith('🔒') ? '먼저 필요한 기술 · 시대를 갖춰야 합니다' : c.label.startsWith('✖') ? '이미 있습니다' : c.label.startsWith('⌛') ? '진행 중입니다' : '금 · 식량 · 인구가 모자라거나 지금은 할 수 없습니다', true);
+  sfx('select', 0.6, 40);
   const err = c.act(); if (err) notify(err, true);
   renderConsole();
 });
@@ -873,12 +982,30 @@ $('topbar').addEventListener('click', e => {
   if (a.dataset.a === 'speed') speed = speed === 4 ? 1 : speed * 2;
   if (a.dataset.a === 'pause') paused = !paused;
   if (a.dataset.a === 'tree') showTree();
+  if (a.dataset.a === 'idle') nextIdle();
+  if (a.dataset.a === 'snd') { if (VOL.m) VOL.m = 0; else if (VOL.s) VOL.s = 0; else { VOL.m = 0.35; VOL.s = 0.6; } try { localStorage.setItem('civwar-vol', JSON.stringify(VOL)); } catch (e) {} if (music) { music.volume = VOL.m; VOL.m ? music.play().catch(() => {}) : music.pause(); } }
+  if (a.dataset.a === 'q') { RESCAP = RESCAP === 2 ? 1.5 : RESCAP === 1.5 ? 1 : 2; try { localStorage.setItem('civwar-res', RESCAP); } catch (e) {} fit(); }
   if (a.dataset.a === 'save') saveGame();
   if (a.dataset.a === 'load') loadGame();
   if (a.dataset.a === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
   if (a.dataset.a === 'new') showTitle(true);
 });
 
+// 하는 법(12-10): 시작 화면의 단추 — 처음 하는 사람이 뭘 해야 할지 알게
+function helpHtml() {
+  const h = (t, ls) => `<div style="margin:0 0 10px"><b style="color:#ffe8a8;font-size:15px">${t}</b>${ls.map(l => `<div style="margin:3px 0 0 10px">· ${l}</div>`).join('')}</div>`;
+  return `<div style="background:#10141c;border:2px solid #8c7a45;padding:16px 22px;width:900px;max-height:660px;overflow:auto;box-sizing:border-box;font-size:13px;line-height:1.45">
+    <b style="font-size:20px;color:#ffe8a8">하는 법</b> <small style="color:#888">아무 데나 누르면 닫힘</small><div style="height:10px"></div><div style="columns:2;column-gap:26px">
+    ${h('이기는 법', ['상대 도시를 부수면 이깁니다. 내 도시가 부서지면 집니다', '길은 셋: 해상(위) · 중앙 · 하단. 유닛은 길을 따라 알아서 걸어가 싸웁니다'])}
+    ${h('턴', ['30초마다 한 턴. 턴이 끝나는 순간 금 · 식량이 들어오고 <b>켜져 있는 생산 건물마다 유닛이 공짜로</b> 나옵니다', '돈은 유닛이 아니라 건물과 업그레이드에 씁니다'])}
+    ${h('일꾼', ['조종하는 것은 일꾼뿐입니다. 일꾼을 고르고 건물 단추 → 땅을 눌러 짓습니다', '오른쪽 클릭(터치는 길게 누르기): 이동 · 짓는 건물 돕기 · 타워/도시 수리', '위 막대의 「쉬는 일꾼」(F8 · Tab)으로 노는 일꾼을 찾습니다', '랜드마크는 발명가만 짓습니다(본진에서 뽑음)'])}
+    ${h('생산 건물', ['전사 양성소 · 노포 공방 · 부두 · 비행장(산업 시대부터)', '건물을 눌러 <b>업그레이드</b>하면 그 건물에서 나오는 유닛이 바뀝니다. 갈림길마다 공격 타입이 다릅니다', '건물이 길보다 위에 있으면 유닛이 윗줄로, 아래면 아랫줄로 걷습니다', '절약형 유닛은 싸지만 약합니다'])}
+    ${h('비콘', ['길마다 셋. 내 유닛만 곁에 있으면 내 것이 됩니다', '해상 비콘 = 금 · 중앙 비콘 = 인구 한도 · 하단 비콘 = 식량. 가운데 비콘은 두 배', '무역항 · 관청 · 곡창을 지으면 쥔 비콘 수만큼 금이 더 들어옵니다'])}
+    ${h('경제', ['농장 = 인구 한도 +2. 금고(→ 은행 → 증권거래소) = 가진 금에 이자', '도서관에서 기술을 연구하고, 기술을 모아 본진에서 시대를 올립니다(고대 → 중세 → 산업 → 현대)'])}
+    ${h('상성', ['유닛 · 건물을 누르면 공격 · 방어 타입이 나오고, 마우스를 대면 상성이 보입니다', '기병 > 검 > 창 > 기병. 활은 갑옷에 약하고, 포는 건물 · 탈것에 강합니다', '공중은 총 · 연사 · 미사일 · 대공 유닛과 타워만 때릴 수 있습니다', '포병은 타워보다 멀리 쏘지만, 앞에서 봐 주는 아군이 있어야 합니다'])}
+    ${h('단축키', ['숫자 줄 1~0 · - · = : 명령 단추 / Space: 멈춤 / Esc: 짓기 그만두기', '화면 이동: 방향키 · WASD · 가장자리 · 미니맵 · 가운데 단추로 끌기(터치는 끌기)', '건물 더블클릭(두 번 톡): 같은 건물 모두 고르기'])}
+    </div><div style="color:#888;font-size:11px;margin-top:6px">음악 · 효과음: OpenGameArt 의 CC0 자료 — troutsneeze 「Monster RPG 2」, Alexander Ehlers 「Free Music Pack」, cynicmusic 「Victory Theme」, Kenney · 80 CC0 RPG SFX. 고맙습니다.</div></div>`;
+}
 // 시작 화면(12-10): 처음 켜면 여기서 시작 — 뒤의 판은 멈춘 채 둠. inGame 이면 '돌아가기'로 하던 판을 계속
 function newMatch() { G = newGame(); sel = null; placing = null; msgs.length = 0; seen.clear(); hpPrev.clear(); $('over').dataset.w = ''; }
 function showTitle(inGame) {
@@ -896,11 +1023,35 @@ $('title').addEventListener('click', e => {
   if (k === 'back') hideTitle();
   if (k === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
   if (k === 'tree') showTree();
+  if (k === 'help') { $('armtab').innerHTML = helpHtml(); $('armtab').style.display = 'flex'; }
 });
 
 // 확인용: ?demo=N 양쪽 다 컴퓨터로 N턴 미리 · &cam=x,y 화면 위치 · &sel=w 일꾼 고르기(u: 버프 많은 내 유닛) · &place=전사 짓기 자리 보기 · &arm=1 상성표
 const q = new URLSearchParams(location.search), demo = +q.get('demo');
 for (let i = 0; i < demo * 600 && !G.over; i++) { step(G, 0.05); if (i % 40 === 0) { aiThink(G, ME); aiThink(G, AI); } }
+// 부하 시험(12-10 사용자): ?stress=1 — 양쪽 현대 시대 · 길마다 생산 건물 6 · 랜드마크 6 · 관청 6 · 농장 6 으로 시작해 8턴 돌림
+if (q.get('stress')) {
+  const LAND = ['주력전차', '강습보병', '자주포', '보병전투차', '공격헬기', '미사일보병'], SEA = ['전함', '항공모함', '상륙함', '전함', '항공모함', '상륙함'];
+  const marks = LANDMARKS.filter(k => !BUILD[k].wall);
+  for (const s of G.sides) {
+    while (s.era < 3) finishEra(G, s);
+    s.techs = Object.keys(TECH); s.gold = 1e6; s.food = 1e5; s.beaconCap = 500;
+    const put = (kind, y0, y1, sea) => { // 격자를 훑어 처음 되는 자리에 짓고 바로 완성
+      for (let y = y0; y <= y1; y += GRID * 2) for (let x = sea ? SHALLOW[s.i].x0 : s.i ? LX1 : 0; x <= (sea ? SHALLOW[s.i].x1 : s.i ? W : LX0) - BS; x += GRID * 2) {
+        const id = startBuild(G, s.i, kind, x, y);
+        if (typeof id === 'number') { const b = s.bld.find(b => b.id === id); b.prog = 1; b.hp = b.max; finish(G, s, b); return b; }
+      }
+    };
+    const mid = (LY[1] + LY[2]) / 2;
+    for (let i = 0; i < 6; i++) { const b = put('전사', COAST + 40, mid - BS - 40); if (b) b.type = LAND[i]; }          // 중앙 길
+    for (let i = 0; i < 6; i++) { const b = put('전사', mid + 40, H - 20 - BS); if (b) b.type = LAND[i]; }               // 하단 길
+    for (let i = 0; i < 6; i++) { const b = put('갤리선', SHALLOW[s.i].y0, SHALLOW[s.i].y1 - BS, true); if (b) b.type = SEA[i]; } // 해상 길
+    for (let i = 0; i < 6; i++) { put(marks[s.i * 6 + i], COAST + 40, H - 20 - BS); put('관청', COAST + 40, H - 20 - BS); put('농장', COAST + 40, H - 20 - BS); }
+    s.gold = 5000; s.food = 100; s.town.농장 += 60; // 인구 한도에 막혀 생산이 멈추지 않게(시험용)
+  }
+  for (let i = 0; i < 8 * 600 && !G.over; i++) step(G, 0.05);
+  seen.add('base'); for (const b of G.sides[AI].bld) seen.add(b.id);
+}
 if (q.get('cam')) [cam.x, cam.y] = q.get('cam').split(',').map(Number);
 if (q.get('sel') === 'b') sel = { k: 'base', side: ME };
 if (q.get('sel') === 'w') sel = { k: 'workers', ids: G.workers.filter(w => w.side === ME).map(w => w.id) };
@@ -908,8 +1059,9 @@ if (q.get('place')) { placing = q.get('place'); mouse.in = true; mouse.x = 300; 
 if (q.get('tip')) setInterval(() => { const el = $('info').querySelectorAll('[data-ty]')[+q.get('tip') - 1]; if (el) { $('tip').style.display = 'block'; $('tip').innerHTML = tyTip(el.dataset.ty); } }, 200); // 캡처용: ?tip=1 이면 첫 타입 칸의 말풍선을 띄움
 if (q.get('sel') === 'u') { const u = G.units.filter(u => u.side === ME).sort((a, b) => buffsOf(b).length - buffsOf(a).length)[0]; if (u) { sel = { k: 'unit', id: u.id }; const p = unitPos(u); cam.x = Math.max(0, p.x - 640); cam.y = Math.max(0, p.y - 256); } }
 if (q.get('tree')) { showTree(q.get('tree') && q.get('tree') !== '1' ? q.get('tree') : null); }
+if (q.get('help')) { $('armtab').innerHTML = helpHtml(); $('armtab').style.display = 'flex'; }
 if (q.get('arm')) { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
 setInterval(renderConsole, 250);
 renderConsole();
-if (!demo && !q.get('nomenu')) showTitle(false); // 확인용 주소(?demo)는 메뉴 없이
+if (!demo && !q.get('nomenu') && !q.get('stress')) showTitle(false); // 확인용 주소(?demo)는 메뉴 없이
 requestAnimationFrame(loop);

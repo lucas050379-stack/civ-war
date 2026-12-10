@@ -31,8 +31,8 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html data.js sim.js ui.js manifest.webmanifest sw.js _site/
-          cp -r art _site/
-          (cd _site && find art -type f | sort > files.txt)   # PWA 가 뒤에서 받아 둘 그림 목록(sw.js)
+          cp -r art audio _site/
+          (cd _site && find art audio -type f | sort > files.txt)   # PWA 가 뒤에서 받아 둘 그림 목록(sw.js)
           touch _site/.nojekyll
           du -sh _site
 
