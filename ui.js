@@ -352,7 +352,7 @@ function draw() {
   cx.drawImage(fog, 0, 0);
   if (drag) { cx.strokeStyle = '#3f3'; cx.strokeRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0); }
   $('over').style.display = G.over ? 'flex' : 'none';
-  if (G.over) $('over').textContent = G.over.winner === ME ? '승리' : '패배';
+  if (G.over && $('over').dataset.w !== String(G.over.winner)) { $('over').dataset.w = G.over.winner; $('over').innerHTML = `<div style="display:flex;flex-direction:column;align-items:center">${G.over.winner === ME ? '승리' : '패배'}<span class="tb" onclick="showTitle(false)">메뉴로</span></div>`; }
 }
 const snap = p => ({ x: Math.round((p.x - BS / 2) / GRID) * GRID, y: Math.round((p.y - BS / 2) / GRID) * GRID });
 // ── 임시 그림(12-09 사용자: 그림 뽑기 전까지 종류가 구별되게) — 몸은 편 색, 무기 · 생김새는 흰 선 ──
@@ -599,7 +599,7 @@ addEventListener('mouseup', () => { miniDown = false; });
 // ── 위 메뉴 줄 · 점수판 · 알림 ──
 function renderTop() {
   const s = G.sides[ME];
-  set('topbar', `<span class="mb" data-a="new">메뉴 (새 판)</span><span class="mb" data-a="speed">속도 ×${speed}</span>
+  set('topbar', `<span class="mb" data-a="new">메뉴</span><span class="mb" data-a="speed">속도 ×${speed}</span>
     <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="grow"></span>
     <div class="res"><span><i>금</i>${s.gold}</span><span><i>식량</i>${s.food}</span><span style="color:${popUsed(G, s) > popCap(s) ? '#ff4a3a' : 'inherit'}"><i>인구</i>${popUsed(G, s)}/${popCap(s)}</span></div>
     <span class="up">유지비 없음</span>`);
@@ -870,7 +870,26 @@ $('topbar').addEventListener('click', e => {
   if (a.dataset.a === 'save') saveGame();
   if (a.dataset.a === 'load') loadGame();
   if (a.dataset.a === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
-  if (a.dataset.a === 'new') { G = newGame(); sel = null; placing = null; paused = false; msgs.length = 0; seen.clear(); }
+  if (a.dataset.a === 'new') showTitle(true);
+});
+
+// 시작 화면(12-10): 처음 켜면 여기서 시작 — 뒤의 판은 멈춘 채 둠. inGame 이면 '돌아가기'로 하던 판을 계속
+function newMatch() { G = newGame(); sel = null; placing = null; msgs.length = 0; seen.clear(); hpPrev.clear(); $('over').dataset.w = ''; }
+function showTitle(inGame) {
+  paused = true; $('title').style.display = 'flex';
+  let has = false; try { has = !!localStorage.getItem('civwar-save'); } catch (e) {}
+  $('title').querySelector('[data-t="load"]').classList.toggle('dis', !has);
+  $('title').querySelector('[data-t="back"]').style.display = inGame && !G.over ? '' : 'none';
+}
+const hideTitle = () => { $('title').style.display = 'none'; paused = false; };
+$('title').addEventListener('click', e => {
+  const t = e.target.closest('[data-t]'); if (!t || t.classList.contains('dis')) return;
+  const k = t.dataset.t;
+  if (k === 'new') { newMatch(); hideTitle(); }
+  if (k === 'load') { loadGame(); hideTitle(); }
+  if (k === 'back') hideTitle();
+  if (k === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
+  if (k === 'tree') showTree();
 });
 
 // 확인용: ?demo=N 양쪽 다 컴퓨터로 N턴 미리 · &cam=x,y 화면 위치 · &sel=w 일꾼 고르기(u: 버프 많은 내 유닛) · &place=전사 짓기 자리 보기 · &arm=1 상성표
@@ -886,4 +905,5 @@ if (q.get('tree')) { showTree(q.get('tree') && q.get('tree') !== '1' ? q.get('tr
 if (q.get('arm')) { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
 setInterval(renderConsole, 250);
 renderConsole();
+if (!demo && !q.get('nomenu')) showTitle(false); // 확인용 주소(?demo)는 메뉴 없이
 requestAnimationFrame(loop);
