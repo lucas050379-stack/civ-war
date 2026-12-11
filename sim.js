@@ -390,6 +390,7 @@ function syncTowers(g, s) {
 }
 function finishEra(g, s) {
   s.era++; s.eraUp = null;
+  for (const w of g.workers) if (piOf(w) === s.i) w.era = s.era; // 일꾼 · 발명가는 시대를 따라 저절로 오름(12-11 사용자: 종류가 많아 고르기 불편 — 값도 모두 100 이라 옛 시대 것을 따로 둘 까닭이 없음)
   if (!s.out) s.baseHp += BASE_MAX[s.era] - s.baseMax; s.baseMax = BASE_MAX[s.era]; // 무너진 도시는 시대가 올라도 그대로
   say(g, `${pname(g, s.i)}이 ${ERAS[s.era]} 시대에 들어섰습니다`); // 길 타워는 시대가 아니라 연구(TOWER_TECH)로 오름 — towerLevel
 }
@@ -503,13 +504,13 @@ function trade(g, si, want) {
 function tagMult(d, targetType) {
   if (!d.vs || !targetType) return 1;
   const t = U[targetType];
-  return (t.cav && d.vs.cav) || (t.air && d.vs.air) || (t.ship && d.vs.ship) || (t.rng > 60 && d.vs.ranged) || 1;
+  return (t.cav && d.vs.cav) || (t.air && d.vs.air) || (t.sub && d.vs.sub) || (t.ship && d.vs.ship) || (t.rng > 60 && d.vs.ranged) || 1;
 }
 const SOFT_ARM = ['none', 'leather', 'mail', 'plate'];
 function dmgTo(d, arm, av, targetType) {
   const red = 0.06 * av / (1 + 0.06 * av);
-  const soft = d.soft && SOFT_ARM.includes(arm) ? d.soft : 1; // 포병의 포탄은 사람에게 덜 듦(12-10: 범위 공격으로 유닛 싸움까지 전승이었음)
-  return d.dmg * ARM[d.atk][arm] * tagMult(d, targetType) * (1 - red) * soft;
+  const soft = 1; // 포병 전용 배율은 없앰 — 상성표(ARM)로만(12-11 사용자) // 포병의 포탄은 사람에게 덜 듦(12-10: 범위 공격으로 유닛 싸움까지 전승이었음)
+  return Math.max(0, d.dmg * tagMult(d, targetType) - (ARM_FLAT[arm] || 0)) * ARM[d.atk][arm] * (1 - red) * soft; // 고정 감소를 먼저 빼고 상성 · 방어 %(12-11)
 }
 // ── 시야(12-09 사용자: 시야 없이 사거리만 닿아도 때리던 문제) — 우리 편 누군가가 보고 있는 적만 때린다.
 //    사거리가 시야보다 긴 공성(대형 노포 · 투석기 등)은 앞에서 봐 주는 유닛이 있어야 쏜다
@@ -520,7 +521,7 @@ function visionSources(g, side) { // side = 편: 같은 편 셋이 본 것을 �
   for (const s of pl) { if (!s.out) v.push({ ...cityPos(s), r: SIGHT.base }); for (const b of s.bld) v.push({ x: b.wx + BS / 2, y: b.wy + BS / 2, r: SIGHT.bld }); }
   for (const u of g.units) if (u.side === side) v.push({ ...unitWorld(u), r: U[u.type].air ? SIGHT.air : SIGHT.unit });
   for (const w of g.workers) if (w.side === side) v.push({ x: w.x, y: w.y, r: SIGHT.worker });
-  for (const t of g.towers) if (t.side === side) v.push({ ...towerWorld(t), r: SIGHT.tower });
+  for (const t of g.towers) if (t.side === side) v.push({ ...towerWorld(t), r: Math.max(SIGHT.tower, t.rng * PX + 50) }); // 타워 시야는 단계가 올라 사거리가 늘면 같이(12-11 사용자) — 사거리보다 조금 넓게
   if (pl.some(s => s.fx.satellite)) v.push({ x: W / 2, y: H / 2, r: 4000 }); // 우주센터: 지도 전체가 늘 보임(12-10)
   return v;
 }
@@ -600,6 +601,8 @@ function avOf(g, u) { const s = g.sides[piOf(u)]; let av = U[u.type].av + s.fx.a
 function applyHit(g, side, d, tgt, m, shooter) {
   const s = g.sides[shooter ? piOf(shooter) : side];
   if (shooter && d.rng > 60 && !d.air && onHigh(tgt) && !onHigh(shooter) && Math.random() < HILL_MISS) { g.misses = (g.misses || 0) + 1; return; } // 언덕: 아래에서 위로 쏘면 빗나감
+  if (isUnit(tgt) && U[tgt.type].ride) { const rd = U[tgt.type].ride; if (tgt.ride == null) tgt.ride = rd.hp; // 탄 장갑차가 먼저 맞는다(넘치는 피해는 버림)
+    if (tgt.ride > 0) { tgt.ride -= dmgTo(d, rd.arm, avOf(g, tgt), tgt.type) * m * roll(); return; } }
   const hit = (isUnit(tgt) ? dmgTo(d, U[tgt.type].arm, avOf(g, tgt), tgt.type) : dmgTo(d, 'fort', isBld(tgt) || isCity(tgt) ? BLD_AV : tgt.av ?? 3)) * m * roll();
   if (isCity(tgt)) { g.sides[tgt.pi].baseHp -= hit; g.sides[tgt.pi].hitT = g.clock; } else { tgt.hp -= hit; if (!isUnit(tgt)) tgt.hitT = g.clock; }
   if (shooter && shooter.hp > 0) for (const st of s.fx.steal) if (matchF(d, st.f)) shooter.hp = Math.min(d.hp, shooter.hp + hit * st.r); // 흡혈
@@ -637,7 +640,10 @@ function separate(g, dt) {
     for (const u of g.units) { const du = U[u.type]; if (du.air || du.ship || !(u.free || (u.lane === t.lane && u.x >= 0 && u.x <= L))) continue;
       const p = unitWorld(u), dx = p.x - q.x, dy = p.y - q.y, dd = Math.hypot(dx, dy), RR = TOWER_R + bodyR(du); if (dd >= RR) continue;
       const k = (RR - dd) / (dd || 1), ox = dd ? dx * k : (u.side ? RR : -RR), oy = dd ? dy * k : 0;
-      if (u.free) { u.wx += ox; u.wy += oy; } else { u.x += ox / PX; u.off = (u.off || 0) + oy; } } }
+      if (u.free) { u.wx += ox; u.wy += oy; }
+      else if (u.eng) { u.x += ox / PX; u.off = (u.off || 0) + oy; }
+      /* 지나가는 유닛은 뒤로 밀지 않고 옆으로만 비켜 가게(12-11 사용자: 중앙 타워에 끼여 못 나감 — 타워와 같은 줄로 걸으면 똑바로 뒤로 밀려 제자리였음) */
+      else { const need = Math.sqrt(RR * RR - dx * dx) - Math.abs(dy), sg = dy > 0 ? 1 : dy < 0 ? -1 : u.id % 2 ? 1 : -1; u.off = (u.off || 0) + sg * Math.min(need, 300 * dt); } } }
   for (const u of us) { const lim = U[u.type].ship ? SHIP_OFF : OFF_MAX; if (u.off > lim) u.off = lim; else if (u.off < -lim) u.off = -lim; }
   const fr = g.units.filter(u => u.free); // 상대 기지 안(지도 위 좌표)
   for (let i = 0; i < fr.length; i++) for (let j = i + 1; j < fr.length; j++) { const a = fr[i], b = fr[j], da = U[a.type], db = U[b.type]; if (!da.air !== !db.air) continue;
@@ -661,7 +667,7 @@ function step(g, dt) {
     let t = targets[i];
     u.eng = !!t && d.rng <= 60 && isTower(t); // 타워에 붙어 치는 중 — 다른 유닛에게 밀리지 않음(자리를 빼앗기지 않음)
     if (t) {
-      if (u.cd <= 0) {
+      if (u.cd <= 0 && !(d.minRng && g.units.some(e => e.side !== u.side && e.lane === u.lane && !e.free && !u.free && !U[e.type].air && Math.hypot(e.x - u.x, ((e.off || 0) - (u.off || 0)) / PX) < d.minRng))) { // 노포 · 포는 붙은 적이 있으면 못 쏨
         const p = unitWorld(u); let m = atkMult(s, d, p);
         if (s.fx.charge && d.cav && d.rng <= 60 && !u.charged) { m *= 2; u.charged = true; } // 기사단본부: 기병 첫 공격 ×2
         if (d.rng > 60) fire(g, u, d, t, m, p); else applyHit(g, u.side, d, t, m, u);
@@ -974,7 +980,7 @@ function aiThink(g, si) {
   if ((P.eraFirst || F === 1) && !lagging && !canEraUp(g, si)) return eraUp(g, si);
   if (behind.length && tryUp(behind[0], spare - P.upMargin)) return;
   if (g.turn > 8 && spare > 300 && s.bld.filter(b => b.cat === 'landmark').length < 1 + s.era && Math.random() < 0.5) { // 시대마다 하나쯤(값을 낼 수 있는 것만) // 랜드마크 경쟁: 아직 아무도 안 지은 것 하나(지금 시대까지)
-    const free = LANDMARKS.filter(k => BUILD[k].era <= s.era && g.marks[k] == null && !s.bld.some(b => b.kind === k) && BUILD[k].g <= spare);
+    const free = LANDMARKS.filter(k => BUILD[k].era <= s.era && g.marks[k] == null && !s.bld.some(b => b.kind === k) && BUILD[k].g <= spare && (BUILD[k].req || []).every(t => s.techs.includes(t)));
     const like = free.filter(k => LM_PREF[P.name].includes(k) || LM_FOCUS[F].includes(k)), pool = like.length && Math.random() < 0.75 ? like : free; // 성향 · 몰아주는 길에 맞는 것을 먼저(12-10)
     if (pool.length) { const k = pool[Math.floor(Math.random() * pool.length)]; if (typeof aiBuild(g, si, k, k === '해안요새' ? 0 : F || 1) === 'number') return; }
   }

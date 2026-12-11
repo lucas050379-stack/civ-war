@@ -78,6 +78,17 @@ for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(!(u
 for (let e = 0; e < 4; e++) { const gs = LANDMARKS.filter(k => BUILD[k].era === e).map(k => BUILD[k].g); assert(Math.max(...gs) <= Math.min(...gs) * 2, `${ERAS[e]} 랜드마크끼리 값 차이가 2배를 넘음(12-11 사용자: 같은 시대 값 차이가 심하면 안 됨)`); }
 assert.deepEqual([0, 1, 2, 3].map(e => LANDMARKS.filter(k => BUILD[k].era === e && BUILD[k].fx.perTurn).length), [1, 1, 1, 1], '유닛을 내는 랜드마크는 시대마다 하나(12-11 사용자)');
 for (const k of LANDMARKS) if (BUILD[k].fx.perTurn) { assert.equal(U[BUILD[k].fx.perTurn].era, BUILD[k].era, k + ': 그 시대 유닛을 냄'); assert(BUILD[k].g > U[BUILD[k].fx.perTurn].total, k + ': 값이 유닛 총비용보다 비싸야(12-11 사용자)'); }
+// 12-11: 노포 · 포는 붙은 적이 있으면 못 쏨 · 8단계 보병은 장갑차가 먼저 맞음
+{ const mk = (g, side, type, x) => { const u = { id: g.id++, side, pi: side, lane: 1, type, x, pre: 0, ox: 0, oy: 0, hp: U[type].hp, cd: 0, src: null, landed: false, off: 0 }; g.units.push(u); return u; };
+  let g = newGame(); g.towers = []; mk(g, 0, '연발노포', 1000); const far = mk(g, 1, '장검사', 1150); far.hp = 1e6; for (let i = 0; i < 80; i++) { step(g, 0.1); far.x = 1150; } assert(far.hp < 1e6, '멀리 있는 적은 쏨');
+  g = newGame(); g.towers = []; const np = mk(g, 0, '연발노포', 1000); np.hp = 1e6; const near = mk(g, 1, '장검사', 1020), far2 = mk(g, 1, '장검사', 1150); near.hp = far2.hp = 1e6; for (let i = 0; i < 80; i++) { step(g, 0.1); near.x = 1020; far2.x = 1150; } assert.equal(far2.hp, 1e6, '붙은 적이 있으면 못 쏨');
+  const fake = newGame(), inf = mk(fake, 1, '강습보병', 1100), hp0 = inf.hp; applyHit(fake, 0, U.기관총사수, inf, 1, null); assert.equal(inf.hp, hp0, '장갑차가 먼저 맞음'); assert(inf.ride < U.강습보병.ride.hp); inf.ride = 0; applyHit(fake, 0, U.기관총사수, inf, 1, null); assert(inf.hp < hp0, '내린 뒤엔 제 체력'); }
+for (const k of LANDMARKS) { const c = BUILD[k]; // 랜드마크 기술 조건(12-11 사용자): 연구 랜드마크는 조건 없음 · 조건 기술은 그 시대까지의 것 · 조건 있는 것이 시대마다 있음
+  if (c.fx.research != null) assert(!c.req, k + ': 연구 랜드마크는 조건이 없어야');
+  for (const t of c.req || []) assert(TECH[t] && TECH[t].era <= c.era, k + ': 조건 기술 ' + t + ' 은 그 시대까지의 기술이어야'); }
+for (const e of [0, 1, 2, 3]) assert(LANDMARKS.some(k => BUILD[k].era === e && BUILD[k].req), e + '시대: 기술로 열리는 랜드마크가 있어야');
+for (const [k, u] of Object.entries(U)) if (u.line === 'siege' && u.rng > 60) assert(u.aoe > 0, k + ': 노포 공방 갈래는 모두 범위(12-11 사용자)');
+for (const [k, u] of Object.entries(U)) assert.equal(u.tgt === 'ground', !canHitAir(u), k + ': 공격 대상 분류가 canHitAir 와 같아야'); assert(TGT_MULT.air > TGT_MULT.ground && TGT_MULT.ground > TGT_MULT.both, '한쪽만 치는 유닛이 지대공보다 셈(12-11 사용자)');
 // 총비용 = 스탯(12-11 사용자): 올릴 때마다 값이 들고, 같은 역할이면 총비용이 큰 유닛이 더 셈 · 절약형은 이전 유닛보다 세고 같은 단계 보통 유닛보다 약함
 for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(upCost({ type: k }, n) >= 10, `${k} → ${n} 값 ${upCost({ type: k }, n)}`);
 { const pw = k => U[k].hp * U[k].dmg / U[k].cd; for (const [a, c, b] of [['전사', '야만전사', '검병'], ['검병', '농민병', '군단병'], ['군단병', '용병', '장검사']]) assert(pw(a) < pw(c) && pw(c) < pw(b), `절약형 ${c}: ${a} < ${c} < ${b}`);
@@ -164,7 +175,7 @@ assert.equal(placeOk(g, 0, '공중정원', 200, 3050), '이미 동쪽이 지음'
 
 // 랜드마크는 4×4칸: 바로 옆 칸에는 다른 건물을 못 지음(12-10 사용자)
 { const g4 = newGame(); g4.sides[0].gold = 9999; trainWorker(g4, 0, true);
-  const lm = startBuild(g4, 0, '피라미드', 80, 3250); assert.equal(typeof lm, 'number');
+  const lm = startBuild(g4, 0, '콜로세움', 80, 3250); assert.equal(typeof lm, 'number');
   assert.equal(placeOk(g4, 0, '농장', 160, 3250), '다른 건물과 겹침'); assert.equal(placeOk(g4, 0, '농장', 80, 3130), '다른 건물과 겹침');
   assert.equal(placeOk(g4, 0, '농장', 200, 3250), null); assert.equal(placeOk(g4, 0, '공중정원', 0, 3650), '내 기지 땅이나 내 쪽 길에만'); }
 // 시대 올리기: 기술 4개 이상, 끝나면 길 타워가 향상된 망루로, 도시 체력도 오르고 중세 일꾼을 뽑음
@@ -294,7 +305,7 @@ for (const k of LANDMARKS) { const c = BUILD[k]; assert.equal(c.f, 0, k); if (!c
 { const mk = (g, side, type, x) => { const u = { id: g.id++, side, pi: side, lane: 1, type, x, pre: 0, ox: 0, oy: 0, hp: U[type].hp, cd: 0, src: null, landed: false, off: 0 }; g.units.push(u); return u; };
   let g9 = newGame(); g9.towers = []; const i9 = mk(g9, 0, '요격기', 1000), gr = mk(g9, 1, '강습보병', 1060); updateVision(g9);
   assert.equal(findTarget(g9, i9, U.요격기), null, '요격기는 땅을 안 노림'); const fl = mk(g9, 1, '전투기', 1080); updateVision(g9); assert.equal(findTarget(g9, i9, U.요격기), fl, '공중은 노림');
-  g9 = newGame(); g9.towers = []; const st = mk(g9, 0, '스트라이커', 1000), a = mk(g9, 1, '전투기', 1100), b = mk(g9, 1, '강습보병', 1105), c = mk(g9, 1, '폭격기', 1110); for (const u of [a, b, c]) u.hp = 1e5;
+  g9 = newGame(); g9.towers = []; const st = mk(g9, 0, '스트라이커', 1000), a = mk(g9, 1, '전투기', 1100), b = mk(g9, 1, '기관총사수', 1105), c = mk(g9, 1, '폭격기', 1110); for (const u of [a, b, c]) u.hp = 1e5;
   for (let i = 0; i < 60; i++) { step(g9, 0.1); for (const u of [a, b, c]) u.x = u === a ? 1100 : u === b ? 1105 : 1110; st.x = 1000; }
   assert(a.hp < 1e5 && b.hp < 1e5 && c.hp < 1e5, '스트라이커 범위는 땅 · 공중 모두'); }
 

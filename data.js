@@ -8,12 +8,12 @@ const ARM = {
   slash:  { none: 1.25, leather: 1.25, mail: 1.1, plate: 0.85, wood: 0.75, steel: 0.4, fort: 0.5 }, // 베기: 가벼운 차림에 강하고 중갑에 약함
   thrust: { none: 1,    leather: 1,    mail: 1,   plate: 1,    wood: 1,    steel: 0.5, fort: 0.7 }, // 찌르기: 두루 무난(창은 기병에 ×2.5)
   crush:  { none: 1,    leather: 1,    mail: 1.25, plate: 1.5, wood: 1.25, steel: 0.6, fort: 1 },   // 충격(돌격 · 둔기 · 충각): 갑옷을 부숨
-  arrow:  { none: 1.5, leather: 1.75, mail: 0.75, plate: 0.5,  wood: 0.75, steel: 0.3, fort: 0.35 },
+  arrow:  { none: 1.5, leather: 1.75, mail: 1,    plate: 0.75, wood: 0.75, steel: 0.3, fort: 0.35 }, // 12-11: 사슬갑 0.75 → 1 · 중갑 0.5 → 0.75 — 고대~중세 궁수가 검사를 잡는 데 41~77초(자신은 8~12초에 죽음)라 너무 약했음
   shot:   { none: 1.25, leather: 1.25, mail: 1,   plate: 1,    wood: 0.75, steel: 0.4, fort: 0.35 }, // 납탄(화승총 · 머스킷): 화살(사슬갑 75 · 중갑 50)과 총탄(125 · 125) 사이 — 화약으로 가며 상성이 누그러짐(12-09 사용자)
   bullet: { none: 1.5, leather: 1.25, mail: 1.25, plate: 1.25, wood: 1,    steel: 0.6, fort: 0.35 }, // 총이 갑옷을 끝냄
   auto:   { none: 1.5,  leather: 1.25, mail: 1.25, plate: 0.85, wood: 1,    steel: 0.4, fort: 0.25 }, // 연사(기관총 · 기관포): 가벼운 상대와 항공기에 강함, 장갑엔 약함
   snipe:  { none: 1.25, leather: 1.5,  mail: 1.5,  plate: 1.25, wood: 0.5,  steel: 0.3, fort: 0.2 },  // 저격: 사람은 갑옷째로 잡지만 탈것 · 건물엔 거의 안 듦
-  shell:  { none: 0.6, leather: 0.6,  mail: 0.5,  plate: 0.6,  wood: 1.25, steel: 1,   fort: 1.5 },  // 12-09 사용자: 공성은 일반 유닛엔 잘 안 들어감
+  shell:  { none: 0.5, leather: 0.5,  mail: 0.4,  plate: 0.5,  wood: 1.25, steel: 1,   fort: 1.5 }, // 12-11 사용자: 유닛에 약한 것은 따로 배율을 두지 말고 이 표로만 관리 — 포병 전용 0.8배(soft)를 표에 합침(0.6 → 0.5)  // 12-09 사용자: 공성은 일반 유닛엔 잘 안 들어감
   blast:  { none: 1.5, leather: 1.25, mail: 1.25, plate: 1,    wood: 1,    steel: 0.6, fort: 1 },
   ap:     { none: 0.5, leather: 0.5,  mail: 0.5,  plate: 1.5,  wood: 1,    steel: 2,   fort: 0.75 },
   missile: { none: 0.5, leather: 0.5,  mail: 0.5,  plate: 1.25, wood: 1.5,  steel: 1.5, fort: 1 },    // 미사일(유도): 항공기 · 강철에 강함, 사람엔 약함
@@ -21,6 +21,25 @@ const ARM = {
   tower:  { none: 1,   leather: 1,    mail: 1,    plate: 1,    wood: 1,    steel: 1,   fort: 1 },    // 타워 전용(상성표엔 안 나옴)
 };
 const ATK_TYPES = ['slash', 'thrust', 'crush', 'arrow', 'shot', 'bullet', 'auto', 'snipe', 'shell', 'blast', 'ap', 'missile', 'fire'], ARM_TYPES = ['none', 'leather', 'mail', 'plate', 'wood', 'steel', 'fort'];
+// ── 방어 타입을 시대별로(12-11 사용자: 후반 지상이 거의 다 가죽이라 상성이 의미 없었음 → 고대 · 중세 · 산업 · 현대로 나누고 더 늘림. 설명은 지금 시대와 다음 시대 타입만 보여 줌 — ui.js armsFor)
+// like = 상성 배율을 물려받는 옛 타입(위 표), mul = 그 타입만의 다른 값, flat = 한 발마다 먼저 빼는 고정 피해 감소(아래)
+// 피해 = max(0, 공격 − 고정 감소) × 상성 배율 × (1 − 방어 %)  (12-11 사용자: 전차에 베기를 수백 번 해도 안 터지게 — %로만 깎으면 약한 공격도 쌓이면 뚫림). sim.js dmgTo
+const ARMOR = {
+  none:    { ko: '무장갑', flat: 0 }, wood: { ko: '목조', flat: 0 }, fort: { ko: '요새', flat: 0 },                       // 시대 공통
+  leather: { ko: '가죽', era: 0, flat: 0 }, bronze: { ko: '청동갑', era: 0, like: 'mail', flat: 1 }, scale: { ko: '비늘갑', era: 0, like: 'plate', flat: 2 },
+  padded:  { ko: '누비갑', era: 1, like: 'leather', flat: 1 }, mail: { ko: '사슬갑', era: 1, flat: 2 }, plate: { ko: '판금갑', era: 1, flat: 4 },
+  uniform: { ko: '군복', era: 2, like: 'leather', flat: 2 }, helmet: { ko: '철모 장구', era: 2, like: 'mail', flat: 4 }, cuirass: { ko: '흉갑', era: 2, like: 'plate', flat: 6 },
+  ironclad: { ko: '철갑', era: 2, like: 'steel', flat: 30, mul: { bullet: 0.7, auto: 0.5, slash: 0.5, crush: 0.8, blast: 0.8, shell: 1.1 } }, // 초기 전차
+  ironhull: { ko: '철갑 선체', era: 2, like: 'steel', flat: 0 },
+  fatigue: { ko: '야전복', era: 3, like: 'leather', flat: 3 },
+  vest:    { ko: '방탄복', era: 3, like: 'mail', flat: 8, mul: { bullet: 0.9, auto: 0.85, blast: 0.9, snipe: 1.5, fire: 1.25 } },            // 정예 보병: 총 · 파편을 덜 받고 저격 · 불에 약함
+  light:   { ko: '경장갑', era: 3, like: 'plate', flat: 35, mul: { slash: 0.5, thrust: 0.7, crush: 1, arrow: 0.5, shot: 0.7, bullet: 0.7, auto: 0.6, snipe: 0.5, shell: 1, blast: 1.1, ap: 1.5, missile: 1.5, fire: 1.25 } }, // 장갑차 · 오토바이 · 견인포
+  steel:   { ko: '중장갑', era: 3, flat: 60 },                                                                         // 전차 · 자주포: 소총 · 기관총 · 칼은 고정 감소에 다 막힘
+  hull:    { ko: '강철 선체', era: 3, like: 'steel', flat: 0 }, airframe: { ko: '기체', era: 3, like: 'wood', flat: 0 },
+};
+for (const [k, a] of Object.entries(ARMOR)) { if (!ARM_TYPES.includes(k)) ARM_TYPES.splice(ARM_TYPES.length - 1, 0, k);
+  for (const row of Object.values(ARM)) if (row[k] == null) row[k] = row[a.like]; if (a.mul) for (const [atk, v] of Object.entries(a.mul)) ARM[atk][k] = v; }
+const ARM_FLAT = Object.fromEntries(Object.entries(ARMOR).map(([k, a]) => [k, a.flat]));
 
 // ── 유닛 ──
 // tier: 업그레이드 단계(0 기본 · 1~2 고대 · 3~4 중세 · 5~6 산업 · 7~8 현대) · era: 그 단계의 시대 · n: 턴마다 나오는 수(항상 1, 12-09 사용자)
@@ -58,7 +77,7 @@ function unit(name, tier, role, atk, arm, line, o = {}) {
 // 배는 단단해서 6:6 이 9턴씩 갔음 → 공격은 그대로, 체력만 낮춰 땅과 같이 1.5턴 안팎(12-09 사용자: 공격력은 처음 값 그대로)
 const SHIP_HP = 0.4;
 // 12-09 사용자: 6:6 이 다음 유닛이 올 때를 넘겨 1.5턴(약 45초) 싸우게 → 체력 2배(4배는 2~4턴이라 너무 길다는 사용자 정정)
-const HP_MULT = 1.8; // 12-11 사용자: 전체 체력 10% 낮춤(2 → 1.8)
+const HP_MULT = 1.62; // 12-11 사용자: 전체 체력 10% 씩 두 번 낮춤(2 → 1.8 → 1.62)
 // 타워 공격 배율 — 12-09 사용자: 공격력은 처음 값 그대로(1). 조절할 때 쓰려고 남김, 화면 표시도 이 배율을 곱한 값
 const TOWER_DMG_MULT = 2; // 12-10 사용자: 타워 공격이 낮아 보임 — 유닛 체력은 2배(HP_MULT)인데 타워 공격은 그대로라 검병 하나에 13발이었음 → 9발
 // 고대(밸런스를 맞춰 둔 값 그대로)
@@ -425,7 +444,8 @@ Object.assign(REQ, { 기구모함: ['비행'], 수상기모함: ['비행', '전�
 // 원거리 → 근접으로 급변하는 길은 없앰(12-11 사용자: 중거리면 몰라도) — 근접 선택지를 같은 단계의 원 · 중거리 유닛으로 바꾸거나 뺌. check.js 가 막음
 { const swap = (k, from, to) => { const n = NEXT[k], x = n.indexOf(from); if (x < 0) throw new Error(k + ' → ' + from + ' 없음'); if (to && !n.includes(to)) n[x] = to; else n.splice(x, 1); };
   swap('트레뷰셋', '파성추'); NEXT.광전사 = [...NEXT.광전사, '파성추'].slice(-3); /* 파성추는 근접 유닛에서 */ swap('무장상선', '코그선', '화공선'); swap('중석궁병', '화창병', '척탄병'); U.화창병.rng = 80; /* 화창(불 창)은 중거리로 — 화염투척병에서 그대로 올림 */ swap('갤리어스', '철갑선', '포함');
-  swap('민병대', '착검돌격대', '수류탄병'); swap('사략선', '무장수송선'); swap('산병', '착검돌격대', '참호병'); swap('기관총사수', '화염전차', '대공장갑차'); swap('박격포병', '화염전차', '보병전투차'); }
+  swap('민병대', '착검돌격대', '수류탄병'); swap('사략선', '무장수송선'); swap('산병', '착검돌격대', '참호병'); swap('기관총사수', '화염전차', '대공장갑차'); swap('박격포병', '화염전차', '보병전투차');
+  swap('머스킷보병', '돌격근위대', '수류탄병'); swap('총검병', '착검돌격대', '화염방사병'); swap('용기병', '경창기병'); /* 5단계 총 유닛은 사거리가 늘어 원거리가 됨(12-11) — 근접 길은 근접 유닛에서만 */ }
 for (const [k, v] of Object.entries(NEXT)) U[k].next = v;
 for (const [k, v] of Object.entries(LAND)) U[k].land = v;
 for (const [k, v] of Object.entries(REQ)) U[k].req = v;
@@ -447,7 +467,7 @@ const ECON = { startGold: 600, startFood: 50, baseGold: 300, seaGold: 20, seaMid
 // time: 일꾼 한 명이 짓는 초 · pop: 먹는 인구 · era: 그 시대 일꾼이 있어야 지음 · req: 필요 기술 · cap: 이자 상한
 const BUILD = {
   전사:   { name: '전사 양성소', cat: 'prod', g: 150, f: 0, pop: 2, time: 6, desc: '턴마다 전사가 나옴 → 검 · 창 · 활 · 기병 · 야만으로 갈래' },
-  노포:   { name: '노포 공방', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, desc: '턴마다 노포가 나옴(공성)' },
+  노포:   { name: '노포 공방', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, desc: '턴마다 노포가 나옴 — 범위 공격으로 뭉친 적에 강함. 투석기 쪽으로 올리면 타워 · 건물을 부수는 공성 유닛' },
   열기구정찰대: { name: '비행장', cat: 'prod', era: 2, g: 300, f: 0, pop: 2, time: 10, req: ['비행'], desc: '산업 시대 · 비행 기술이 있어야 지음(12-10 사용자). 턴마다 열기구정찰대가 나옴 → 공중 갈래(공중은 다시 땅으로 내려오지 않음)' },
   갤리선: { name: '부두', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, coast: true, desc: '바닷가에만. 턴마다 갤리선이 나옴 → 상륙하면 검병' },
   망루:   { name: '망루', cat: 'watch', g: 180, f: 0, pop: 0, time: 8, desc: '내 쪽 절반의 길 위에만. 시대가 올라가도 그대로' },
@@ -510,6 +530,11 @@ Object.assign(BUILD, {
   우주센터:   LM(3, 2400, 40, 120, '상시', '정찰 위성', { satellite: true }),
   미사일기지: LM(3, 3200, 50, 120, '타워', '3턴마다 적이 많은 비콘 한 곳을 폭격(둘레 적 유닛 체력 300 피해)', { missile: 1050 }, { name: '미사일 기지' }),
 });
+// 랜드마크의 기술 조건(12-11 사용자: 발명가만 있으면 다 지어지던 것 → 연구에 따라 열리는 것도 있어야. 연구 랜드마크는 조건 없음이 필수 — 연구를 못 해 막히면 안 됨)
+// 조건 없음: 연구 셋(대도서관 · 만국박람회장 · 연구 단지) + 시대마다 하나쯤(공중정원 · 콜로세움 · 대성당 · 야전병원 · 세계무역센터). check.js 가 확인
+Object.entries({ 거상: ['항해'], 피라미드: ['석공'], 장성: ['석공'], 상인길드은행: ['은행업'], 기사단본부: ['봉건제'], 성채: ['축성'],
+  중앙은행: ['주식회사'], 철도망: ['증기기관'], 동인도무역센터: ['조선술'], 사관학교: ['소총'], 해군본부: ['강철'],
+  공군기지: ['내연기관'], 방공망: ['레이더'], 특수전사령부: ['무선통신'], 우주센터: ['로켓공학'], 미사일기지: ['유도무기'] }).forEach(([k, r]) => { BUILD[k].req = r; });
 for (const [k, b] of Object.entries(BUILD)) if (!b.name) b.name = k;
 
 // ── 12-09 사용자: 랜드마크는 식량을 먹지 않는다 → 없앤 식량의 금 값(식량 1 = 금 ECON.foodGold)만큼 성능을 낮춘다(r = 금 / (금 + 식량 × 30)).
@@ -633,10 +658,10 @@ const TOWER_TECH = ['석공', '축성', '화약', '강철', '소총', '기관총
 const TOWER_LV = [
   { name: '늙은 망루', max: 1200, dmg: 58, av: 10, rng: 200 }, { name: '석조 망루', max: 1450, dmg: 79, av: 12, rng: 205 },
   { name: '향상된 망루', max: 1800, dmg: 103, av: 15, rng: 210 }, { name: '화포 망루', max: 2150, dmg: 136, av: 17, rng: 215 },
-  { name: '포대', max: 2600, dmg: 174, av: 20, rng: 220 }, { name: '강화 포대', max: 3050, dmg: 218, av: 22, rng: 225 },
-  { name: '벙커', max: 3600, dmg: 215, av: 25, rng: 235 }, { name: '미사일 포대', max: 4200, dmg: 293, av: 28, rng: 245 }];
+  { name: '포대', max: 2600, dmg: 174, av: 20, rng: 250 }, { name: '강화 포대', max: 3050, dmg: 218, av: 22, rng: 270 },
+  { name: '벙커', max: 3600, dmg: 215, av: 25, rng: 310 }, { name: '미사일 포대', max: 4200, dmg: 293, av: 28, rng: 340 }];
 const TOWER_ERA = [{ name: '늙은 망루', max: 1200, dmg: 33, av: 10, rng: 200 }, { name: '향상된 망루', max: 1800, dmg: 46, av: 15, rng: 210 },
-  { name: '포대', max: 2600, dmg: 65, av: 20, rng: 220 }, { name: '벙커', max: 3600, dmg: 90, av: 25, rng: 235 }];
+  { name: '포대', max: 2600, dmg: 65, av: 20, rng: 250 }, { name: '벙커', max: 3600, dmg: 90, av: 25, rng: 310 }];
 const BASE_MAX = [2500, 3500, 4500, 6000];
 // 도시 미사일(12-10 사용자: 본진도 미사일을 쏘고 시대가 오를수록 세짐) — 시대별 피해(길 타워의 1.5배 안팎) · 쏘는 간격(초) · 사거리(길단위)
 const CITY_MISSILE = { dmg: [50, 70, 100, 140], cd: 1.5, rng: 230 };
@@ -644,7 +669,7 @@ const CITY_MISSILE = { dmg: [50, 70, 100, 140], cd: 1.5, rng: 230 };
 // 포병(공성 갈래의 포탄 유닛)은 건물 · 타워 · 탈것 잡이: 사람에게는 피해 SIEGE_SOFT 배, 체력도 SIEGE_HP 배로 낮춤(12-10 측정: 같은 값 6:6 에서 포병 편 40/40 승이었음)
 const SIEGE_SOFT = 0.8, SIEGE_HP = 0.85;
 const SIEGE_AOE = 24; // 범위 반지름(길단위): 40 은 길 폭 전체를 덮어 한 발에 6기가 다 맞았음 → 옆 자리 한둘만
-for (const d of Object.values(U)) if (d.line === 'siege' && d.atk === 'shell') { d.soft = SIEGE_SOFT; d.hp = Math.round(d.hp * SIEGE_HP); d.aoe = SIEGE_AOE; }
+for (const d of Object.values(U)) if (d.line === 'siege' && d.atk === 'shell') { d.hp = Math.round(d.hp * SIEGE_HP); d.aoe = SIEGE_AOE; }
 // 배의 성격(12-10 사용자: 후반에도 튼튼 · 범위 · 한 방 등 다양해야 — 시대가 오른다고 모두 범위가 넓어지지 않음).
 // 같은 시대 배는 체력 · 공격이 같았음 → 성격마다 배율(초당 피해 × 체력이 크게 어긋나지 않게). 범위는 몇몇 배만, 중세 후기(4단계)부터
 const SHIP_STYLE = {
@@ -663,6 +688,8 @@ Object.entries({ 갤리선: 40, 전투갤리: 40, '3단노선': 40, 롱쉽: 40, 
   궁수갤리: 150, 노포선: 170, 무장상선: 160, 카라벨: 170, 갤리어스: 200, 프리깃: 180, 포함: 240, 방호순양함: 200, 장갑포함: 260, 구축함: 170, 순양함: 220, 전함: 300, 핵잠수함: 320,
 }).forEach(([k, r]) => { U[k].rng = r; });
 for (const [k, u] of Object.entries(U)) if (u.ship && ![40].includes(u.rng) && u.rng < 100) throw new Error('배 사거리 띠 밖: ' + k);
+// 노포 공방(공성) 갈래는 기본으로 모두 범위(12-11 사용자) — 빠져 있던 대공 넷은 작은 범위 16 을 공중에도(대공포 탄막), 근접인 파성추만 범위 없음
+for (const [k, u] of Object.entries(U)) if (u.line === 'siege' && !u.aoe && u.rng > 60) { u.aoe = 16; u.aoeAir = true; }
 // 다연장(12-10 사용자 영상): 로켓이 쏘는 방향으로 길게 흩어져 떨어짐 — 앞뒤 aoeLen · 옆 aoe 의 띠
 for (const k of ['다연장로켓', '자주다연장']) { U[k].aoe = 30; U[k].aoeLen = 110; }
 // 범위 유닛 손질(12-10 사용자: 공성 특화 말고) — 늘 이기던 노포 · 자주다연장 · 전함은 낮추고, 한 발이 약해 늘 지던 범위 배는 올림
@@ -696,9 +723,84 @@ for (const u of Object.values(U)) u.paid = u.cheap ? TOTAL0 + STD_UP.slice(1, u.
 const STAT_POW = 0.75, statF = total => Math.pow(total / TOTAL0, STAT_POW);
 for (const u of Object.values(U)) { const f = statF(u.total); u.hp0 = u.hp; u.dmg0 = u.dmg;
   u.hp = Math.round(u.hp * f / (TIER_HP[u.tier] / TIER_HP[0])); u.dmg = Math.max(1, Math.round(u.dmg * f / (TIER_DMG[u.tier] / TIER_DMG[0]))); }
+// 공격 대상에 따른 공격 배율(12-11 사용자): 한쪽만 칠 수 있는 유닛이 둘 다 치는 유닛(지대공)보다 세야 — 지상만 ×1(기준) · 지상 + 공중 ×0.85 · 공중만 ×1.25
+// (공중을 칠 수 있는 조건은 sim.js canHitAir 와 같음: 대공 유닛이거나 총탄 · 연사 · 미사일)
+const TGT_MULT = { ground: 1, both: 0.85, air: 1.25 };
+for (const u of Object.values(U)) { u.tgt = u.airOnly ? 'air' : u.aa || ['bullet', 'auto', 'missile'].includes(u.atk) ? 'both' : 'ground'; u.dmg = Math.max(1, Math.round(u.dmg * TGT_MULT[u.tgt])); }
+// 포병(노포 공방 갈래의 포탄 · 폭발 유닛)은 뒤에서 쏘는 유닛이라 잘 죽어야(12-11 사용자와 상의): 체력 ×0.6 — 전차보다 질겼음(자주다연장 2109 > 주력전차 1779)
+// 깎은 몫은 공격으로 옮기되 ×1.2 만(전부 옮기면 ×1.67 이라 '포탄은 유닛에 약함'이 깨짐 — 긴 사거리가 나머지 값). 수송헬기공수대는 공중인데 전체 2위라 ×0.64
+const ARTY_HP = 0.6, ARTY_DMG = 1.2;
+for (const u of Object.values(U)) if (u.line === 'siege' && ['shell', 'blast'].includes(u.atk) && u.rng > 60) { u.hp = Math.round(u.hp * ARTY_HP); u.dmg = Math.round(u.dmg * ARTY_DMG); }
+U.수송헬기공수대.hp = Math.round(U.수송헬기공수대.hp * 0.64);
+// 원거리 보병 화력(12-11 사용자: 초반엔 근접 4 + 활 2 가 좋은 조합, 뒤로 갈수록 전부 원거리가 되어 오기 전에 죽인다). 궁수가 검병과 값이 같은데 체력 48% · 초당 피해 75% 라
+// 섞인 근접 6기가 활 섞은 조합을 16:0 으로 이겼음 → 조합 시험(6기 · 18기)에서 「활 2기 섞은 쪽이 조금 우세, 활 3기부터는 손해」가 되는 값. 기병 · 공성 · 배 · 공중은 그대로
+// 5단계부터는 공격 배율이 아니라 사거리와 연사로 뒤집힘(12-11 사용자: 근접이 걸어오는 동안 가까운 순으로 맞아 하나씩 없어짐 — 근접은 우리 편이 맞을 횟수를 줄이는 몫).
+// 7단계부터는 지상에 근접 · 단거리가 없음(장거리 · 초장거리만): 사거리 바닥 180. 기병 갈래의 원거리(용기병 · 전차)도 5단계부터 같이. 공성 · 공중은 그대로
+// 연사는 5단계에서 한 번에가 아니라 단계마다 조금씩(12-11 사용자: 테크를 올릴수록 사거리 · 연사가 점점 좋아지는 게 의도) — 1~4단계는 초당 피해 2.3배를 그대로 두고
+// 그 안에서 연사 몫만 늘림(공격 몫은 그만큼 줄임). 유닛마다의 쏘는 간격 차이(석궁 · 화승총은 느리고 세게 등 컨셉)는 그대로 — 자기 간격에 단계 배율만 곱함
+const RANGED_DMG = 2.3, RATE_EARLY = [1, 1, 1.09, 1.2, 1.33], RANGED_RATE = 1.7, RANGED_RNG = { 5: 1.4, 6: 1.5, 7: 1.7, 8: 1.8, 9: 1.8 }, RNG_FLOOR = 180;
+// 원거리 비율이 단계를 따라 늘도록(12-11 사용자: 6기 기준 가장 좋은 원거리 수가 1단계 1 → 6단계 6). 조합 시험(tune: 검 · 창 앞줄 6-k + 원거리 k 끼리 모두 붙임)으로 찾은 단계별 값.
+// 올릴 때 초당 피해가 떨어지지 않게 단계마다 늘기만 하도록 맞춤. 5 · 6단계 근접은 체력을 낮춤(맞아 주는 몫이 원거리 한 기 값보다 크면 원거리만으로는 못 이김) — 7단계부터의 ×1.25 는 6단계에서 이어지는 값
+const RATIO_DMG = { 1: 1.1, 3: 1.4, 4: 1.54, 6: 2.03, 7: 1.7, 8: 1.7, 9: 1.7 }, RATIO_RATE = { 5: 1.55 }, MELEE_HP = {}; // 12-11 사용자: 근접이 원거리보다 허약한 건 말이 안 됨 → 근접 체력은 안 건드림. 목표 원거리 수 1 · 1 · 2 · 2 · 3 · 4 (7단계부터 전부) — 앞줄을 검만으로 세운 시험 기준(창을 섞으면 창이 약해 결과가 흔들림)
+for (const u of Object.values(U)) { if (!['sword', 'spear', 'bow', 'barb', 'cav'].includes(u.line)) continue;
+  if (u.tier <= 4) { if (u.rng > 60) { /* 기마 원거리(기마궁수 · 경기병 · 기마석궁수)도 같이 — 빼 두었더니 같은 단계 승률 7~14% */ const r = RATE_EARLY[u.tier]; u.cd = Math.round(u.cd / r * 100) / 100; u.dmg = Math.round(u.dmg * RANGED_DMG * (RATIO_DMG[u.tier] || 1) / r); } continue; }
+  if (u.rng <= 60 && u.tier < 7) { u.hp = Math.round(u.hp * (MELEE_HP[u.tier] || 1)); continue; }
+  u.dmg = Math.round(u.dmg * (RATIO_DMG[u.tier] || 1)); u.cd = Math.round(u.cd / RANGED_RATE / (RATIO_RATE[u.tier] || 1) * 100) / 100; u.rng = Math.round(Math.max(u.tier >= 7 ? RNG_FLOOR : 0, u.rng * RANGED_RNG[u.tier]) / 5) * 5; }
+// 개틀링포 · 기관포(12-11): 노포 공방 갈래라 위 원거리 보정(5단계부터 연사 ÷1.7 · 사거리 ×1.4~1.5)에서 빠져 있었음 — 총병은 사거리 180~195 인데 혼자 130, 한 기에 주는 초당 피해는 총병의 26~29% → 같은 보정을 줌
+for (const k of ['개틀링포', '기관포']) { const u = U[k]; u.cd = Math.round(u.cd / RANGED_RATE * 100) / 100; u.rng = Math.round(u.rng * RANGED_RNG[u.tier] / 5) * 5; }
+// 공중(12-11): 지상 원거리가 7단계부터 사거리 · 화력이 크게 올랐는데 공중은 그대로라 8단계 공중 5종이 같은 단계 18종 가운데 이긴 상대가 0~2종이었음 → 7 · 8단계 공중 공격 ×AIR_LATE(9단계 스트라이커는 58% 라 그대로)
+const AIR_LATE = 1.5; for (const u of Object.values(U)) if (u.air && (u.tier === 7 || u.tier === 8)) u.dmg = Math.round(u.dmg * AIR_LATE);
+// 배도 같음(12-11 사용자): 5단계부터 포격선의 사거리 · 연사가 오르고, 7단계부터는 근접 배가 없음(수송 · 상륙함도 바닥 170)
+const SHIP_RATE = 1.3, SHIP_RNG = { 5: 1.15, 6: 1.25, 7: 1.4, 8: 1.4 }, SHIP_FLOOR = 170;
+for (const u of Object.values(U)) { if (!u.ship || u.tier < 5 || (u.rng <= 60 && u.tier < 7)) continue;
+  u.cd = Math.round(u.cd / SHIP_RATE * 100) / 100; u.rng = Math.round(Math.max(u.tier >= 7 ? SHIP_FLOOR : 0, u.rng * SHIP_RNG[u.tier]) / 5) * 5; }
+// 배 조합 밸런스(12-11 사용자 「해상 안 맞는 것 조절」 — 6척 조합 시험에서 단계마다 한 종류가 독점: 1단계 근접 전승 · 3~4단계 근접 0승 · 8단계 상륙함이 전함을 이김).
+// 지상과 같은 흐름으로: 1~4단계는 근접 4 + 포격 2 가 근접 6 보다 조금 우세, 5단계부터 포격이 뒤집고, 7~8단계는 순양함 · 전함이 주력
+//  · 화살 배는 나무 선체에 0.75 라 너무 약했음 → 공격 ↑ · 롱쉽 · 코그선은 베기(나무 0.75)라 배끼리 못 싸움 → 들이받기(crush), 롱쉽도 튼튼형
+//  · 철갑선은 강철 + 튼튼이 겹쳐 5단계를 독점 → 체력 ↓ · 어뢰 · 잠수함 · 핵잠은 강철에 2배(ap) · 1.5배라 독점 → 공격 ↓ · 연사 배(사략선 · 구축함)는 강철에 0.4 라 0승 → 공격 ↑
+const SHIP_TUNE = { 궁수갤리: { dmg: 2.1 }, 노포선: { dmg: 1.9 }, 무장상선: { dmg: 1 }, 롱쉽: { atk: 'crush', hp: 1.45, dmg: 0.75 }, 코그선: { atk: 'crush' }, 그리스의불: { dmg: 0.8 }, 화공뗏목: { dmg: 1.35 }, 화공갤리: { dmg: 1.2 }, /* 화공 배는 '몇 발에 잡느냐'의 문턱에 걸려 한 종류끼리 승률이 0% ↔ 88% 로 뒤집힘(값 5% 차이) — 조합 점수가 가운데(80 중 38~55)인 쪽으로 둠 */ 철갑선: { hp: 0.6 }, 사략선: { dmg: 1.45, hp: 1.2 }, 갤리어스: { dmg: 1.9 }, 포함: { dmg: 1.55 }, 장갑포함: { dmg: 1.8 },
+  어뢰정: { dmg: 0.52 }, 잠수함: { dmg: 0.46 }, 구축함: { dmg: 2.4 }, 전함: { hp: 1.5 }, 핵잠수함: { dmg: 0.75 }, 상륙함: { dmg: 0.6 } };
+// 유닛 간 밸런스(12-11 같은 단계 6기끼리 승률): 초기전차 100% · 노포 계열(범위) 87~94% 라 낮춤. 배 쪽 범위(갤리어스 · 포함 · 장갑포함)는 0~33% 라 올림, 사략선 94% · 잠수함 100% 는 낮춤
+Object.assign(SHIP_TUNE, { 초기전차: { hp: 0.55, dmg: 0.8 }, 대형노포: { hp: 0.62 }, 연발노포: { hp: 0.9 }, 화차: { hp: 0.62 }, /* 체력을 더 낮춤: 뒤에서 쏠 때의 효율은 두고, 한 종류끼리 붙었을 때 86~89% 이던 것만 */ 공격헬기: { dmg: 1.3 }, 개틀링포: { hp: 0.5 }, 기관포: { hp: 0.55 }, /* 작은 범위 연사: 한 발에 1.2~1.7기만 맞아 총병 편에 크게 졌음 → 화력을 올리고 체력을 낮춤 */ 수송헬기공수대: { dmg: 1.3 }, 대전차헬기: { dmg: 1.2 }, 박격포: { hp: 0.8 }, 중박격포: { hp: 0.9 } } /* 12-11 노포류 효율 시험(검 3 + 활 · 노포 3, 6~36기): 다연장은 띠가 길어 6기 싸움부터 뒷줄을 전부 다연장으로 채우는 게 최선이었음 → 12기부터 노포가 효율이 나게(사용자). 다연장 계열을 0.38~0.66 까지 깎았던 것은 보병만 상대로 잰 탓 — 탈것(경장갑 35 · 중장갑 60 고정 감소) 상대로는 한 발이 약해 많이 깎이므로 거의 원래 값으로 되돌림 */);
+Object.assign(SHIP_TUNE, { 공병: { dmg: 2.6 }, 기마병: { dmg: 1.2 }, /* 검 > 창 > 기병 > 검 고리(12-11 사용자): 1단계 기마병이 검병에 0:16 · 6단계 착검돌격대가 돌격근위대를 이기던 것 */ 기마소총병: { dmg: 0.8 } }); // 사거리 60 인 6단계 유닛은 근접 · 원거리 어느 쪽 보정도 못 받아 승률 1% · 19%
+// 기병(12-11): 검 갈래와 체력 · 공격이 같은데 속도가 2배이고 원거리에 1.8배라 전 단계에서 가장 셌음(6단계 경창기병 6기가 7단계 원거리 5기를 이김) → 빠른 값으로 체력 0.85배(말 탄 원거리 포함),
+// 원거리가 주력이 되는 5 · 6단계는 원거리 추가 피해 1.8 → 1.3. 구축함은 잠수함 잡이(vs.sub) — 잠수함 > 순양함 > 구축함 > 잠수함
+for (const u of Object.values(U)) if (u.line === 'cav' && u.cav) { u.hp = Math.round(u.hp * (u.rng <= 60 && u.tier >= 4 ? 0.92 : 0.85)); /* 4~6단계 근접 기병은 0.85 일 때 승률 18~38% 라 조금 되돌림 */ if (u.tier >= 5 && u.vs && u.vs.ranged) u.vs = { ...u.vs, ranged: 1.3 }; }
+// 유닛의 기본 몫(12-11 사용자): 근거리 = 튼튼함 · 중거리(창) = 범위 공격에 안전 + 기병 잡이 · 기병 = 원거리에 빨리 붙음 · 원거리 = 오는 동안 먼저 때림 · 노포 = 적 물량이 많을 때 효율
+//  · 창은 사거리 26~28 이라 검(18) 바로 뒤에 서서 범위(반지름 24~30)에 같이 맞았음 → 55 로(검 뒤 37 — 박격포 40 말고는 벗어남). 60 이하라 여전히 근접 취급(타워엔 붙어야 침)
+//  · 노포 계열은 (검4 + 노포2) 대 (검4 + 활2) 가 24기쯤부터 뒤집히게: 공격 0.65배일 땐 36기에서야 이겼고, 원래 값(1배)은 6~12기부터 이겼음
+for (const u of Object.values(U)) if (u.line === 'spear' && u.tier <= 6 && u.rng > 20 && u.rng < 55) u.rng = 55;
+// 너무 튀는 유닛만(12-11 사용자: 100% 맞출 수는 없으니 튀는 것만) — 같은 단계 6기끼리 승률 88% 이상 · 20% 이하 가운데 역할 탓이 아닌 것
+Object.assign(SHIP_TUNE, { 주력전차: { hp: 0.85 }, 저격수: { dmg: 0.75 }, 명사수: { dmg: 0.85 }, 산악보병: { dmg: 0.78 }, 화승총병: { dmg: 0.74 }, 기마석궁수: { dmg: 0.88 }, 장창병: { hp: 1.1 }, 참호병: { dmg: 0.82 }, 산병: { dmg: 0.88 }, 특수부대: { dmg: 0.8 }, 연발소총병: { dmg: 0.9 }, 총검병: { dmg: 0.9 }, 머스킷보병: { dmg: 0.9 }, 공수부대: { dmg: 0.92 }, 오토바이정찰대: { dmg: 0.68 }, 중석궁병: { dmg: 0.88 }, 구축전차: { dmg: 0.8 }, 경창기병: { dmg: 1.1 },
+  척탄근위대: { dmg: 1.5 }, 경장창병: { dmg: 1.2, hp: 1.2 }, 투석병: { dmg: 1.25 } });
+// 창의 체방(12-11 사용자: 조금 더 높이되 검보다는 약하게): 체력은 같은 단계 검의 95% 까지, 방어는 검보다 1 낮은 데까지 끌어올림(이미 그 이상이면 그대로 — 3~5단계는 검의 99% 였음)
+{ const SW = ['검병', '군단병', '장검사', '판금검사', '근위대', '돌격근위대'];
+  for (const u of Object.values(U)) if (u.line === 'spear' && u.rng <= 60 && u.tier >= 1 && u.tier <= 6) { const w = U[SW[u.tier - 1]]; u.hp = Math.max(u.hp, Math.round(w.hp * 0.95)); u.av = Math.max(u.av, w.av - 1); } }
+// 노포 공방 갈래는 붙은 적을 못 쏨(12-11 사용자: 노포만 뽑으면 근접에게 썰려야 — 재 보니 노포 6기가 같은 수의 검 · 창을 걸어오는 동안 다 잡았음): 둘레 minRng 안에 적 지상 유닛이 있으면 발사 불가.
+// 직사 연사인 개틀링포 · 기관포 · 대공포는 빼고, 근접인 파성추도 해당 없음. sim.js act
+for (const [k, u] of Object.entries(U)) if (u.line === 'siege' && u.rng > 60 && u.atk !== 'auto') u.minRng = 65; // 창(사거리 55) · 착검돌격대(60)가 찌르는 거리까지는 붙은 것으로 침
+// 8단계 보병은 장갑차를 타고 온다(12-11 사용자: 차에 타 있다가 내려서 또 쏘는 2중 구조 — 전차 시대에 보병 승률이 24~34% 였음): 장갑차 체력(ride)이 먼저 깎이고(경장갑으로 받음), 다 깎이면 내려서 제 체력으로 싸움. sim.js applyHit
+for (const k of ['강습보병', '미사일보병']) U[k].ride = { hp: Math.round(U[k].hp * 0.6), arm: 'light' };
+U.잠수함.sub = U.핵잠수함.sub = true; U.구축함.vs = { ...U.구축함.vs, sub: 2.5 };
+for (const [k, o] of Object.entries(SHIP_TUNE)) { const u = U[k]; if (o.hp) u.hp = Math.round(u.hp * o.hp); if (o.dmg) u.dmg = Math.round(u.dmg * o.dmg); if (o.atk) u.atk = o.atk; }
 // 유닛이 세진 만큼 타워 · 도시 · 건물도: 타워 n단계는 n+1 단계 검 유닛을 4발에(공격), 체력은 그 유닛 공격이 오른 비율만큼. 도시 체력 · 미사일은 시대의 첫 단계 유닛 기준
 const TOWER_SW = ['검병', '군단병', '장검사', '판금검사', '근위대', '돌격근위대', '돌격보병', '강습보병'];
 TOWER_LV.forEach((te, lv) => { const u = U[TOWER_SW[lv]], red = 0.06 * u.av / (1 + 0.06 * u.av);
   te.dmg = Math.max(lv ? TOWER_LV[lv - 1].dmg : 0, Math.ceil(u.hp / 3.7 / (1 - red) / TOWER_DMG_MULT)); te.max = round10(te.max * u.dmg / u.dmg0); });
 [0, 1, 2, 3].forEach(e => { const u = U[TOWER_SW[e * 2]]; BASE_MAX[e] = Math.round(BASE_MAX[e] * u.dmg / u.dmg0 / 100) * 100; CITY_MISSILE.dmg[e] = Math.round(CITY_MISSILE.dmg[e] * u.hp / u.hp0); });
 for (const k of Object.keys(BLD_HP)) BLD_HP[k] = Math.round(BLD_HP[k] * 1.5);
+// 유닛의 방어 타입을 시대 것으로 옮김(위 ARMOR): 옛 타입 + 시대 → 새 타입. 배는 선체, 현대 공중은 기체. 현대 정예 보병은 방탄복, 7단계 견인포는 경장갑
+{ const MAP = [{ mail: 'bronze', plate: 'scale' }, { leather: 'padded' }, { leather: 'uniform', mail: 'cuirass', plate: 'cuirass', steel: 'ironclad' }, { leather: 'fatigue', plate: 'light' }];
+  for (const u of Object.values(U)) { const e = Math.min(3, u.era || 0);
+    if (u.ship) { if (u.arm === 'steel') u.arm = e >= 3 ? 'hull' : 'ironhull'; } else if (u.air) { if (e >= 3) u.arm = 'airframe'; } else u.arm = MAP[e][u.arm] || u.arm; }
+  for (const k of ['돌격보병', '특수부대', '강습보병']) U[k].arm = 'vest';
+  for (const k of ['곡사포', '다연장로켓', '대공포', '오토바이정찰대']) U[k].arm = 'light';
+  for (const k of ['총검병', '전열보병', '참호병', '착검돌격대', '공병']) U[k].arm = 'helmet'; // 줄 서서 싸우는 산업 시대 보병
+  for (const k of ['저격병', '명사수', '저격수', '박격포병']) U[k].arm = 'none'; /* 가볍게 다니는 유닛 */ }
+// 범위 유닛(공성 아님)의 한 발 피해는 규칙으로(12-11 사용자: 범위가 넓어질수록 활 대비 피해가 조금씩 떨어지는 게 정상인데 들쭉날쭉했음 — 유닛마다 따로 맞춘 탓).
+// 같은 단계 검 유닛 한 기에 주는 초당 피해 = 같은 단계 활 · 총의 AOE_PCT(넓이) — 반지름 16 → 90%(사실상 단일 대상) · 24 → 55% · 30 → 50%(붙은 적을 못 쏘게 된 뒤 12기 효율이 모자라 44 → 50) · 40 → 42% · 다연장 띠(30 × 110) → 28%. 넓을수록 여러 기를 맞혀 메움
+{ const BOWS = ['궁수', '복합궁수', '장궁수', '강궁수', '소총병', '연발소총병', '기관총사수', '보병전투차'], AOE_PCT = u => u.aoeLen ? 0.28 : ({ 16: 0.9, 24: 0.55, 30: 0.5, 40: 0.42 })[u.aoe]; // 반지름 16 은 사실상 한 기만 맞음(한 발에 1.0~1.7기) · 40 은 37% 였을 때 중박격포가 24기에서도 활 편에 져서 42% 로
+  const part = (d, e) => ARM[d.atk][e.arm] * (1 - 0.06 * e.av / (1 + 0.06 * e.av)), per = (d, e) => Math.max(0, d.dmg - ARM_FLAT[e.arm]) * part(d, e) / d.cd;
+  for (const [k, u] of Object.entries(U)) { if (u.line !== 'siege' || !u.aoe || u.atk === 'shell' || ['대공포', '자주대공포'].includes(k) || u.rng <= 60 || u.tier < 1) continue; /* 대공 전문은 뺌(개틀링포 · 기관포는 공중도 치지만 지상용) */
+    const e = U[TOWER_SW[u.tier - 1]], b = U[BOWS[u.tier - 1]];
+    u.dmg = Math.round(AOE_PCT(u) * per(b, e) * u.cd / part(u, e) + ARM_FLAT[e.arm]); u.aoePct = Math.round(100 * AOE_PCT(u)); } }
