@@ -807,6 +807,16 @@ function set(id, html) { const e = $(id); if (e._h !== html) { e.innerHTML = htm
 
 // ── 콘솔: 선택한 것의 정보 + 명령 카드 ──
 const costTxt = c => `${c.g ? `금 ${c.g}` : ''}${c.f ? ` 식 ${c.f}` : ''}${c.pop ? ` 인 ${c.pop}` : ''}`;
+// 같은 단계 유닛과의 상성(12-11 사용자: 올리기 전에 같은 단계의 누구에게 강한지 알려 주기) — 1:1 로 붙었을 때 서로를 잡는 빠르기의 비(공격 타입 · 방어 타입 · 장갑 · 특효 · 공중 여부)
+function matchTip(n, tiers = [U[n].tier]) { // tiers: 견줄 단계들 — 올릴 때는 지금 단계와 올린 뒤 단계를 함께(12-11 사용자: 2단계로 올리면 1 · 2단계 상성)
+  const a = U[n], kill = (x, y, yn) => (y.air && !canHitAir(x)) || (!y.air && x.airOnly) ? 0 : dmgTo(x, y.arm, y.av, yn) / x.cd / y.hp;
+  return [...new Set(tiers)].map(tier => { const out = [];
+    for (const [k, b] of Object.entries(U)) { if (k === n || b.tier !== tier || !!b.ship !== !!a.ship) continue;
+      const g = kill(a, b, k), t = kill(b, a, n); out.push([k, t ? g / t : g ? 9 : 1]); }
+    out.sort((x, y) => y[1] - x[1]);
+    const good = out.filter(o => o[1] >= 1.3).slice(0, 4).map(o => o[0]), bad = out.filter(o => o[1] <= 0.77).slice(-4).reverse().map(o => o[0]);
+    return `<br><small style="color:#999">${tier}단계 상대</small> <span style="color:#7dff8a">강함: ${good.join(' · ') || '없음'}</span> / <span style="color:#ff8a7a">약함: ${bad.join(' · ') || '없음'}</span>`; }).join('');
+}
 const unitTip = n => { const d = U[n]; return `공격 ${KO[d.atk]} · 방어 ${KO[d.arm]}<br>체력 ${d.hp} · 공격력 ${d.dmg} · 사거리 ${d.rng}<br>턴마다 ${d.n}기${d.style ? `<br>성격: <b>${d.style}</b>` : ''}${d.aoe ? `<br>범위 ${d.aoe}${d.aoeLen ? `(길게 ${d.aoeLen * 2})` : ''}` : ''}${d.cheap ? '<br>절약형: 약한 대신 올리는 값 25% 할인' : ''}${d.land ? `<br>상륙하면 ${d.land}` : ''}${d.airOnly ? '<br><b>공중만 공격</b>(땅 · 타워 · 건물은 못 때림)' : ''}${d.aoeAir ? '<br>범위 공격이 공중에도 들어감' : ''}${d.carrier ? `<br>모함: 턴마다 <b>${d.carrier}</b> 1기가 함께 나옴` : ''}`; };
 const myWorkers = () => sel && sel.k === 'workers' ? sel.ids.map(id => G.workers.find(w => w.id === id)).filter(Boolean) : [];
 
@@ -850,7 +860,7 @@ function commands() {
       if (ons.length) for (const n of U[b.type].next || []) { // 여럿이면 차례로, 돈이 모자라면 되는 만큼만
         const c = upCost(b, n, s), lock = unitLock(s, n);
         cmds.push({ icon: 'u_' + n, label: `${lock ? '🔒' : '→'} ${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
-          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small><br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
+          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small>${matchTip(n, [U[b.type].tier, U[n].tier])}<br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
       }
       const r = ons.reduce((a, x) => a + refund(s, x), 0), rc = offs.reduce((a, x) => a + reactivateCost(s, x), 0);
       if (b.kind !== '갤리선') cmds[10] = { label: `길: ${LANES[b.lane]}${xN}`, sub: `→ ${LANES[b.lane === 1 ? 2 : 1]}(으)로`, ok: true, act: () => { const to = b.lane === 1 ? 2 : 1; for (const x of list) x.lane = to; return null; },
@@ -953,13 +963,13 @@ function infoHtml() {
     }
     if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[st], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), b.up ? `<b>${b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name}</b>(으)로 올리는 중 · ${Math.ceil(b.up.left)}초 남음` : '', c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
     const d = U[b.type], up = b.up && `<b>${b.up.to}</b>(으)로 올리는 중 <span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - b.up.left / b.up.total) * 160)}px;background:#ffcc00"></span></span> ${Math.ceil(b.up.left)}초 남음`;
-    return box(b.type[0], b.on ? SIDE_COL[st] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
+    return box(b.type[0], b.on ? SIDE_COL[st] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음', matchTip(b.type).slice(4)], hpTxt, bi);
   }
   if (sel.k === 'unit') {
     const u = G.units.find(u => u.id === sel.id); if (!u) { sel = null; return infoHtml(); }
     const d = U[u.type], bf = buffsOf(u);
     return box(u.type[0], SIDE_COL[u.side], u.type, [`${tyBox('atk', d.atk, d.dmg, u.type)}${tyBox('arm', d.arm, d.av, u.type)} 사거리 <b>${d.rng}</b> · 이동 <b>${d.spd}</b>`, '<small style="color:#888">타입에 마우스를 대면 상성이 나옵니다</small>',
-      piOf(u) === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`, sideSpr('u_' + u.type, u.side));
+      matchTip(u.type).slice(4), piOf(u) === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`, sideSpr('u_' + u.type, u.side));
   }
   if (sel.k === 'tower') {
     const t = G.towers.find(t => t.id === sel.id); if (!t) { sel = null; return infoHtml(); }

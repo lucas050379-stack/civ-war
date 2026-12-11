@@ -2,7 +2,7 @@
 // 앱 뼈대(html · js · manifest)는 늘 새 판을 먼저 찾고(네트워크 우선 → 안 되면 저장본), 그림은 저장본 우선.
 // 깔리면 그림 목록(files.txt, Actions 가 만듦)을 뒤에서 모두 받아 둠 — 아직 안 본 유닛 그림도 인터넷 없이 나오게.
 // VER 는 저장 방식이 바뀔 때만 올림(올리면 받아 둔 그림이 전부 지워짐).
-const VER = 'civwar-v3';
+const VER = 'civwar-v4';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'data.js', 'sim.js', 'ui.js', 'art/icon-192.png'];
 const FRESH = /\.(html|js|webmanifest|txt)$|\/$/;
 

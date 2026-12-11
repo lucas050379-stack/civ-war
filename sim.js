@@ -203,7 +203,8 @@ function pay(s, c) {
 // 절약형(야만전사 등)은 그 유닛으로 올리는 값이 25% 싸다 — 다음 단계 할인이 아님(12-09 사용자)
 // 단계를 건너뛰면(6→8 등) 건너뛴 단계의 기본값 · 시간을 더함 — 지름길이 더 싸지 않게(12-10 사용자: 6→8 은 6→7→8 과 같은 값)
 const skipped = (b, to) => { const out = []; for (let t = (b.type ? U[b.type].tier : 0) + 1; t < U[to].tier; t++) out.push(t); return out; };
-function upCost(b, to, s) { const c = U[to].cost + skipped(b, to).reduce((a, t) => a + UP_COST[t], 0); return s && s.fx.upDiscount ? Math.round(c * (1 - s.fx.upDiscount) / 10) * 10 : c; } // 만국박람회장: 15% 할인 // data.js — 힘에 따라 · 10 단위
+function upCost(b, to, s) { const c = U[to].total - U[b.type].paid; // 올리는 값 = 총비용의 차(12-11 사용자: 총비용 = 스탯). 절약형에서 올릴 때는 보통 유닛에서 올리는 값과 같음(data.js paid)
+  return s && s.fx.upDiscount ? Math.round(c * (1 - s.fx.upDiscount) / 10) * 10 : c; } // 만국박람회장: 15% 할인 // data.js — 힘에 따라 · 10 단위
 function refund(s, b) { return Math.round(b.inv * s.fx.refund); }
 const reactivateCost = (s, b) => Math.round(refund(s, b) * s.fx.reactivate);
 const interestCap = s => TOWN_KEYS.reduce((a, k) => a + (BUILD[k].cap || 0) * s.town[k], 0) + s.fx.capAdd;
@@ -380,12 +381,12 @@ function destroyBld(g, s, b) {
   say(g, `${pname(g, s.i)}의 ${BUILD[b.kind].name}이 부서졌습니다`);
 }
 // 길 타워 단계 = 익힌 타워 기술 수. 단계가 바뀌면 그 플레이어의 길 타워(내가 지은 망루 말고)를 새 수치로
-const towerLevel = s => TOWER_TECH.filter(t => s.techs.includes(t)).length;
+const towerLevel = (g, s) => TOWER_TECH.filter(t => teamPl(g, s.team).some(p => p.techs.includes(t))).length; // 같은 편 누구든 익히면 편의 모든 타워가 오름(12-11 사용자)
 function syncTowers(g, s) {
-  const lv = towerLevel(s); if (lv === (s.twLv || 0)) return;
+  const lv = towerLevel(g, s); if (lv === (s.twLv || 0)) return;
   const up = lv > (s.twLv || 0); s.twLv = lv; const te = TOWER_LV[lv];
   for (const t of g.towers) if (piOf(t) === s.i && !t.built) { const old = t.max; t.max = te.max; t.dmg = te.dmg; t.av = te.av; t.rng = te.rng; if (t.isle) isleStats(t, te); t.hp = Math.max(1, t.hp + t.max - old); }
-  if (up) say(g, `${pname(g, s.i)}의 타워가 ${te.name}(으)로 강화됐습니다`);
+  if (up && s === teamPl(g, s.team)[0]) say(g, `${SIDE_NAME[s.team]}의 타워가 ${te.name}(으)로 강화됐습니다`); // 편마다 한 번만 알림
 }
 function finishEra(g, s) {
   s.era++; s.eraUp = null;

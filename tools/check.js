@@ -70,7 +70,12 @@ assert(mine().every(u => u.type === '전사'), '이미 나간 유닛은 그대�
 assert.equal(b.type, '야만전사', '건물은 바뀜');
 assert(!U['군단병'].cheap && upCost(b, '군단병') >= UP_COST[2] * 0.8 - 5); // 절약형에서 다음은 할인 없음
 assert(upCost({ type: '전사' }, '야만전사') <= UP_COST[1] * 0.75 * 1.25); // 절약형으로 올리는 값이 25% 쌈(12-09 사용자)
-assert.equal(upCost({ type: '복엽기' }, '폭격기'), U.폭격기.cost + UP_COST[7], '6→8 은 건너뛴 7단계 값을 더함(12-10 사용자)');
+assert.equal(upCost({ type: '복엽기' }, '폭격기'), U.폭격기.total - U.복엽기.total, '올리는 값 = 총비용의 차'); assert.equal(upCost({ type: '야만전사' }, U.야만전사.next[0]), U[U.야만전사.next[0]].cost, '절약형에서 다음 단계 값은 보통과 같음(12-11 사용자)'); assert(upCost({ type: '복엽기' }, '폭격기') > U.폭격기.cost + UP_COST[7] * 0.9, '6→8 은 건너뛴 7단계 값도 듦(12-10 사용자)');
+for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(!(u.rng > 110 && U[n].rng <= 60), `${k} → ${n}: 원거리에서 근접으로 급변하면 안 됨(12-11 사용자)`);
+// 총비용 = 스탯(12-11 사용자): 올릴 때마다 값이 들고, 같은 역할이면 총비용이 큰 유닛이 더 셈 · 절약형은 이전 유닛보다 세고 같은 단계 보통 유닛보다 약함
+for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(upCost({ type: k }, n) >= 10, `${k} → ${n} 값 ${upCost({ type: k }, n)}`);
+{ const pw = k => U[k].hp * U[k].dmg / U[k].cd; for (const [a, c, b] of [['전사', '야만전사', '검병'], ['검병', '농민병', '군단병'], ['군단병', '용병', '장검사']]) assert(pw(a) < pw(c) && pw(c) < pw(b), `절약형 ${c}: ${a} < ${c} < ${b}`);
+  assert.equal(BUILD.열기구정찰대.g, U.열기구정찰대.total, '비행장 값 = 열기구정찰대까지의 총비용'); }
 for (const [k, d] of Object.entries(U)) if (d.air) assert((d.next || []).every(n => U[n].air), `${k}: 공중의 다음은 공중만(12-10 사용자)`);
 assert.equal(placeOk(newGame(), 0, '열기구정찰대', 40, 1400), '산업 시대가 필요함', '비행장은 산업 시대부터');
 for (const [k, d] of Object.entries(U)) if (d.air && d.tier === 8) assert.deepEqual(d.next, ['스트라이커'], `${k}: 8단계 비행기는 모두 스트라이커로(12-10 사용자)`);
