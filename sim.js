@@ -615,7 +615,8 @@ function fire(g, u, d, t, m, p) {
 }
 function resolveShot(g, sh) {
   const d = U[sh.type];
-  if (sh.dmg != null) { if (alive(g, sh.tgt)) sh.tgt.hp -= dmgTo({ dmg: sh.dmg, atk: 'tower' }, U[sh.tgt.type].arm, avOf(g, sh.tgt)) * roll(); return; } // 도시 미사일
+  if (sh.dmg != null) { if (alive(g, sh.tgt)) { const t = sh.tgt, rd = U[t.type].ride; if (rd && t.ride == null) t.ride = rd.hp; const onRide = rd && t.ride > 0; // 타워 · 도시 미사일도 장갑차부터(12-11)
+      const h = dmgTo({ dmg: sh.dmg, atk: 'tower' }, onRide ? rd.arm : U[t.type].arm, avOf(g, t)) * roll(); if (onRide) t.ride -= h; else t.hp -= h; } return; } // 도시 미사일
   if (!sh.aoe) { if (alive(g, sh.tgt)) applyHit(g, sh.side, d, sh.tgt, sh.m, sh.shooter); return; }
   const inA = (dx, dy) => sh.aoeLen ? Math.abs(dx) <= sh.aoeLen && Math.abs(dy) <= sh.aoe : Math.hypot(dx, dy) <= sh.aoe; // 다연장은 길 방향으로 긴 띠
   for (const e of g.units) if (e.side !== sh.side && e.lane === sh.lane && (!U[e.type].air || d.aoeAir) && inA(e.x - sh.lx, ((e.off || 0) - sh.loff) / PX)) applyHit(g, sh.side, d, e, sh.m, sh.shooter);

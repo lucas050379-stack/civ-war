@@ -18,6 +18,12 @@ for (const [k, a] of Object.entries(ARMOR)) KO[k] = a.ko;
 // 상성 설명에 보일 방어 타입: 시대 공통 + 그 시대 + 다음 시대 것만(12-11 사용자 — 타입이 늘어도 설명은 짧게)
 const armsFor = era => ARM_TYPES.filter(a => ARMOR[a].era == null || ARMOR[a].era === era || ARMOR[a].era === era + 1), myEra = () => G.sides[ME].era;
 const SIDE_COL = ['#3b8cff', '#ff4a3a'];
+// 유닛 종류 아이콘(12-11 사용자: 검 · 창 · 활 · 기병 · 공성 · 폭발 · 공중 아이콘이 달리면 알아보기 쉬움) — 전장의 체력 막대 옆 · 유닛 나무 · 상세 정보에
+const KIND = { air: ['✈️', '공중'], shipA: ['⚓️', '돌격함 · 수송함'], shipB: ['🚢', '포격함'], shipC: ['🔥', '특수함(화공 · 어뢰 · 잠수)'], shipAir: ['🛫', '모함'], siege: ['🏰', '공성(건물 잡이)'], blast: ['💥', '폭발(범위)'], rapid: ['🔫', '연사 화기'], sword: ['⚔️', '검'], spear: ['🔱', '창'], bow: ['🏹', '활 · 총'], cav: ['🐎', '기병'], barb: ['🪓', '절약형'], armor: ['🛡️', '기갑(전차 · 장갑차)'] };
+const iconKind = d => d.air ? 'air' : d.ship ? d.line : d.role === 'vehicle' ? 'armor' : d.line === 'siege' ? (d.atk === 'shell' || d.rng <= 60 ? 'siege' : d.atk === 'auto' ? 'rapid' : 'blast') : d.line;
+const kindIcon = d => (KIND[iconKind(d)] || ['', ''])[0], kindName = d => (KIND[iconKind(d)] || ['', ''])[1];
+const KIND_CV = {}; // 글자를 프레임마다 그리면 느려서 작은 캔버스에 한 번 그려 두고 찍음
+function kindCv(d) { const k = iconKind(d); if (KIND_CV[k] === undefined) { KIND_CV[k] = null; if (KIND[k]) { const c = document.createElement('canvas'); c.width = c.height = 44; const x = c.getContext('2d'); x.fillStyle = 'rgba(12,16,24,.78)'; x.beginPath(); x.arc(22, 22, 20, 0, 7); x.fill(); x.strokeStyle = '#d9c27a'; x.lineWidth = 2; x.stroke(); /* 어두운 둥근 바탕 — 풀밭 위에서도 보이게 */ x.font = '25px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; x.fillStyle = '#fff'; /* 색 없는 글자로 나오는 기기에서도 보이게 흰색 */ x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(KIND[k][0], 22, 24); KIND_CV[k] = c; } } return KIND_CV[k]; }
 const towerPos = towerWorld;
 // ── WebGL 그리기(12-10 사용자: 그리기가 렉의 원인) — 그림(바닥 · 도시 · 건물 · 유닛 · 이펙트 · 안개)은 아래 #gl 에 그래픽 카드로,
 //    글씨 · 체력 막대 · 고리 · 투사체는 위 #cv(투명)에 그대로. WebGL 이 안 되거나 ?gl=0 이면 예전처럼 #cv 하나에 다 그림
@@ -448,6 +454,7 @@ function draw() {
       shape(d, p.x, p.y, cx.fillStyle, 1.3);
     }
     if (uim) hpBar(p.x - 13, u.top - 5, 26, u.hp / d.hp); else hpBar(p.x - 9, p.y - 14, 18, u.hp / d.hp);
+    { const ic = kindCv(d); if (ic) cx.drawImage(ic, uim ? p.x - 35 : p.x - 30, (uim ? u.top - 5 : p.y - 14) - 10, 20, 20); } // 종류 아이콘: 체력 막대 왼쪽
     if (sel && sel.k === 'unit' && sel.id === u.id) ring(p.x, p.y + 8, uim ? 24 : 14, uim ? 14 : 10);
   }
   if (hpPrev.size > 3000) hpPrev.clear();
@@ -732,18 +739,32 @@ function watchAlerts(now) {
   if (now - lastRaid > 12000 && G.units.some(u => u.side === AI && u.free)) { lastRaid = now; for (let i = 0; i < 3; i++) beep(i % 2 ? 330 : 440, 0.2, 'triangle', 0.08, i * 0.22); notify('적이 기지 안으로 들어왔습니다', true); }
 }
 // 유닛 나무: 갈래(줄) × 단계(칸). 금색 = 내 생산 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · 아래 작은 글씨 = 다음 갈래
-let treeTab = '검 · 창';
-function showTree(tab) { if (tab) treeTab = tab; $('armtab').innerHTML = unitTree(); $('armtab').style.display = 'flex'; }
+let treeTab = '검 · 창', treeUnit = null; // treeUnit: 나무에서 눌러 상세 정보를 띄운 유닛(12-11 사용자)
+function showTree(tab) { if (tab) { treeTab = tab; treeUnit = null; } $('armtab').innerHTML = unitTree(); $('armtab').style.display = 'flex'; }
+function showUnit(n) { treeUnit = treeUnit === n ? null : n; showTree(); }
+// 유닛 상세: 수치 · 공격/방어 타입별 피해 · 같은 단계 상성 · 필요 기술 · 다음 갈래. 이미 있는 설명(tyTip · matchTxt · matchTip · unitTip)을 모아 보여 줌
+function unitDetail(n) {
+  const d = U[n], s = G.sides[ME], td = 'padding:1px 10px 1px 0', row = (k, v) => `<tr><td style="${td};color:#bbb">${k}</td><td style="${td}"><b>${v}</b></td></tr>`;
+  const col = 'flex:1;min-width:0;padding:0 10px;border-left:1px solid #333', lock = unitLock(s, n);
+  return `<div onclick="event.stopPropagation()" style="display:flex;margin:6px 0;padding:8px 2px;border:1px solid #8c7a45;background:#161b26;font-size:12px;line-height:1.5">
+    <div style="${col};border-left:none"><b style="font-size:15px;color:#ffe36a">${kindIcon(d)} ${n}</b> <small>${(KIND[iconKind(d)] || [])[1] || ''} · ${d.tier}단계 · ${ERAS[d.era]}${d.air ? ' · 공중' : d.ship ? ' · 배' : ''}${d.cheap ? ' · 절약형' : ''}</small>
+      <table style="border-collapse:collapse;margin-top:4px">${row('체력', d.hp) + row('방어', `${d.av} <small>(받는 피해 -${Math.round(0.06 * d.av / (1 + 0.06 * d.av) * 100)}%)</small>`) + row('공격', d.dmg) + row('쏘는 간격', d.cd + '초') + row('초당 피해', Math.round(d.dmg / d.cd * 10) / 10) + row('사거리', d.rng) + row('범위', d.aoe ? (d.aoeLen ? `${d.aoeLen * 2}×${d.aoe * 2}` : d.aoe) : '없음') + row('이동', d.spd) + row('공격 대상', TGT_KO[d.tgt]) + row('턴마다', d.n + '기 · 인구 ' + d.pop) + row('총비용', d.total)}</table>
+      <div style="margin-top:4px;color:#bbb">${unitTip(n).split('<br>').slice(3).join('<br>')}${d.minRng ? '<br>붙은 적이 있으면 못 쏩니다' : ''}${d.ride ? `<br>장갑차를 타고 옵니다(장갑차 체력 ${d.ride.hp})` : ''}</div>
+      <div style="margin-top:4px">${d.req ? `필요 기술: ${d.req.map(r => `<span style="color:${s.techs.includes(r) ? '#7a7' : '#c77'}">${r}</span>`).join(' · ')}<br>` : ''}${d.next ? `다음: ${d.next.map(k => `<span onclick="showUnit('${k}')" style="cursor:pointer;text-decoration:underline;color:#9cf">${k}</span>`).join(' · ')}` : '마지막 단계'}${lock ? `<br><span style="color:#c77">${lock}</span>` : ''}</div></div>
+    <div style="${col}">${tyTip('atk:' + d.atk + ':' + n)}</div>
+    <div style="${col}">${tyTip('arm:' + d.arm + ':' + n)}<br><br>${matchTxt(d)}<br>${matchTip(n)}</div></div>`;
+}
 function unitTree() {
   const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', air: '공중', shipA: '돌격함', shipB: '포격함', shipC: '특수함', shipAir: '모함(공중)' };
   const cell = (ln, t) => Object.entries(U).filter(([, d]) => d.line === ln && d.tier === t).map(([n, d]) => {
     const lock = unitLock(s, n), has = mine.has(n);
-    return `<div style="margin:2px 0;padding:2px 4px;border:1px solid ${has ? '#ffd34a' : '#333'};background:#161b26"><b style="color:${has ? '#ffd34a' : lock ? '#777' : '#eee'}">${n}</b>${d.air ? ' ✈' : ''} <small style="color:#8ab">${KO[d.atk]}/${KO[d.arm]}</small>` +
+    return `<div onclick="event.stopPropagation();showUnit('${n}')" title="누르면 상세 정보" style="cursor:pointer;margin:2px 0;padding:2px 4px;border:${n === treeUnit ? '2px solid #9cf' : '1px solid ' + (has ? '#ffd34a' : '#333')};background:${n === treeUnit ? '#22304a' : '#161b26'}">${kindIcon(d)} <b style="color:${has ? '#ffd34a' : lock ? '#777' : '#eee'}">${n}</b>${d.air ? ' ✈' : ''} <small style="color:#8ab">${KO[d.atk]}/${KO[d.arm]}</small>` +
       (d.req ? `<br><small style="color:${d.req.every(r => s.techs.includes(r)) ? '#7a7' : '#c77'}">[${d.req.join(' · ')}]</small>` : '') + (d.next ? `<br><small style="color:#999">→ ${d.next.join(' · ')}</small>` : '') + '</div>';
   }).join('');
   const T = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 공중': ['siege', 'air', 'shipAir'], '배': ['shipA', 'shipB', 'shipC'] };
   const tabs = Object.keys(TABS).map(k => `<span onclick="event.stopPropagation();showTree('${k}')" style="cursor:pointer;margin-right:6px;padding:3px 12px;border:1px solid #8c7a45;border-radius:3px;font-size:13px;color:${k === treeTab ? '#10141c' : '#e8d9a8'};background:${k === treeTab ? '#e8d9a8' : '#1c2438'}">${k}</span>`).join('');
-  return `<div style="background:#10141c;border:2px solid #8c7a45;padding:10px 12px;font-size:11px;width:1270px;max-height:710px;overflow:auto;box-sizing:border-box"><b style="font-size:16px;color:#e8d9a8">유닛 나무</b> &nbsp;${tabs} <small>금색 = 지금 내 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · [ ] 필요 기술(빨강 = 아직 없음) · → 다음 갈래 · ✈ 공중 · 누르면 닫힘</small>
+  return `<div style="background:#10141c;border:2px solid #8c7a45;padding:10px 12px;font-size:11px;width:1270px;max-height:710px;overflow:auto;box-sizing:border-box"><b style="font-size:16px;color:#e8d9a8">유닛 나무</b> &nbsp;${tabs} <small>금색 = 지금 내 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · [ ] 필요 기술(빨강 = 아직 없음) · → 다음 갈래 · ✈ 공중 · <b>유닛을 누르면 상세 정보</b> · 바깥을 누르면 닫힘<br>아이콘: ${Object.values(KIND).map(([i, n]) => i + ' ' + n).join(' · ')}</small>
+    ${treeUnit && U[treeUnit] ? unitDetail(treeUnit) : ''}
     <table style="border-collapse:collapse;margin-top:6px;width:100%;table-layout:fixed"><tr><th style="width:46px"></th>${T.map(t => `<th style="color:#e8d9a8">${t}단계 <small>(${ERAS[TIER_ERA[t]]})</small></th>`).join('')}</tr>
     ${TABS[treeTab].map(ln => `<tr style="border-top:1px solid #333"><td style="color:#e8d9a8;font-weight:bold">${LN[ln]}</td>${T.map(t => `<td style="vertical-align:top;padding:2px">${cell(ln, t)}</td>`).join('')}</tr>`).join('')}</table></div>`;
 }
@@ -822,7 +843,8 @@ function statDiff(from, to) { // 표로(12-11 사용자: 나열형이라 보기 
   const td = 'padding:1px 8px;text-align:right', row = (nm, x, y, c) => `<tr><td style="padding:1px 8px 1px 0;color:#bbb">${nm}</td><td style="${td}">${x}</td><td style="${td};color:${c};font-weight:bold">${y}</td></tr>`;
   const num = (nm, x, y, lowGood, unit = '') => row(nm, x + unit, y + unit + (x === y ? '' : ` <small>(${y > x ? '+' : ''}${Math.round((y - x) * 10) / 10})</small>`), col(x, y, lowGood));
   const dps = u => Math.round(u.dmg / u.cd * 10) / 10, ar = u => u.aoe ? (u.aoeLen ? `${u.aoeLen * 2}×${u.aoe * 2}` : u.aoe) : '없음';
-  return `<table style="border-collapse:collapse;margin:4px 0;font-size:12px"><tr><th></th><th style="${td};color:#999;font-weight:normal">${from}</th><th style="${td};color:#ffe36a">${to}</th></tr>`
+  return `<table style="border-collapse:collapse;margin:4px 0;font-size:12px"><tr><th></th><th style="${td};color:#999;font-weight:normal">${kindIcon(a)} ${from}</th><th style="${td};color:#ffe36a">${kindIcon(b)} ${to}</th></tr>`
+    + row('종류', kindName(a), kindName(b), kindName(a) === kindName(b) ? '#bbb' : '#ffe36a')
     + num('체력', a.hp, b.hp) + num('공격', a.dmg, b.dmg) + num('쏘는 간격', a.cd, b.cd, true, '초') + num('초당 피해', dps(a), dps(b)) + num('사거리', a.rng, b.rng)
     + row('범위', ar(a), ar(b), col(a.aoeLen || a.aoe || 0, b.aoeLen || b.aoe || 0)) + row('공격 대상', TGT_KO[a.tgt], TGT_KO[b.tgt], a.tgt === b.tgt ? '#bbb' : '#ffe36a') + row('공격 타입', KO[a.atk], KO[b.atk], a.atk === b.atk ? '#bbb' : '#ffe36a') + row('방어 타입', KO[a.arm], KO[b.arm], a.arm === b.arm ? '#bbb' : '#ffe36a') + '</table>';
 }
@@ -877,8 +899,8 @@ function commands() {
       const ons = list.filter(x => x.on && !x.up), offs = list.filter(x => !x.on);
       if (ons.length) for (const n of U[b.type].next || []) { // 여럿이면 차례로, 돈이 모자라면 되는 만큼만
         const c = upCost(b, n, s), lock = unitLock(s, n);
-        cmds.push({ icon: 'u_' + n, label: `${lock ? '🔒' : '→'} ${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
-          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small>${statDiff(b.type, n)}${matchTip(n, [U[b.type].tier, U[n].tier])}<br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}${U[n].carrier ? `<br>모함: 턴마다 <b>${U[n].carrier}</b> 1기가 함께 나옴` : ''}${U[n].land ? `<br>상륙하면 ${U[n].land}` : ''}${lock ? `<br><br><b>${lock}</b>` : ''}` });
+        cmds.push({ icon: 'u_' + n, label: `${lock ? '🔒' : '→'} ${kindIcon(U[n])}${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
+          tip: `<b>${kindIcon(U[n])} ${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small>${statDiff(b.type, n)}${matchTip(n, [U[b.type].tier, U[n].tier])}<br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}${U[n].carrier ? `<br>모함: 턴마다 <b>${U[n].carrier}</b> 1기가 함께 나옴` : ''}${U[n].land ? `<br>상륙하면 ${U[n].land}` : ''}${lock ? `<br><br><b>${lock}</b>` : ''}` });
       }
       const r = ons.reduce((a, x) => a + refund(s, x), 0), rc = offs.reduce((a, x) => a + reactivateCost(s, x), 0);
       if (b.kind !== '갤리선') cmds[10] = { label: `길: ${LANES[b.lane]}${xN}`, sub: `→ ${LANES[b.lane === 1 ? 2 : 1]}(으)로`, ok: true, act: () => { const to = b.lane === 1 ? 2 : 1; for (const x of list) x.lane = to; return null; },
@@ -981,12 +1003,12 @@ function infoHtml() {
     }
     if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[st], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), b.up ? `<b>${b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name}</b>(으)로 올리는 중 · ${Math.ceil(b.up.left)}초 남음` : '', c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
     const d = U[b.type], up = b.up && `<b>${b.up.to}</b>(으)로 올리는 중 <span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - b.up.left / b.up.total) * 160)}px;background:#ffcc00"></span></span> ${Math.ceil(b.up.left)}초 남음`;
-    return box(b.type[0], b.on ? SIDE_COL[st] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
+    return box(b.type[0], b.on ? SIDE_COL[st] : '#444', `${kindIcon(d)} ${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
   }
   if (sel.k === 'unit') {
     const u = G.units.find(u => u.id === sel.id); if (!u) { sel = null; return infoHtml(); }
     const d = U[u.type], bf = buffsOf(u);
-    return box(u.type[0], SIDE_COL[u.side], u.type, [`${tyBox('atk', d.atk, d.dmg, u.type)}${tyBox('arm', d.arm, d.av, u.type)} 사거리 <b>${d.rng}</b> · 이동 <b>${d.spd}</b>`, '<small style="color:#888">타입에 마우스를 대면 상성이 나옵니다</small>',
+    return box(u.type[0], SIDE_COL[u.side], `${kindIcon(d)} ${u.type} <small style="color:#bbb">${kindName(d)}</small>`, [`${tyBox('atk', d.atk, d.dmg, u.type)}${tyBox('arm', d.arm, d.av, u.type)} 사거리 <b>${d.rng}</b> · 이동 <b>${d.spd}</b>`, '<small style="color:#888">타입에 마우스를 대면 상성이 나옵니다</small>',
       piOf(u) === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`, sideSpr('u_' + u.type, u.side));
   }
   if (sel.k === 'tower') {

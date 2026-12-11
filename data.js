@@ -784,9 +784,10 @@ for (const k of ['강습보병', '미사일보병']) U[k].ride = { hp: Math.roun
 U.잠수함.sub = U.핵잠수함.sub = true; U.구축함.vs = { ...U.구축함.vs, sub: 2.5 };
 for (const [k, o] of Object.entries(SHIP_TUNE)) { const u = U[k]; if (o.hp) u.hp = Math.round(u.hp * o.hp); if (o.dmg) u.dmg = Math.round(u.dmg * o.dmg); if (o.atk) u.atk = o.atk; }
 // 유닛이 세진 만큼 타워 · 도시 · 건물도: 타워 n단계는 n+1 단계 검 유닛을 4발에(공격), 체력은 그 유닛 공격이 오른 비율만큼. 도시 체력 · 미사일은 시대의 첫 단계 유닛 기준
+const TOWER_SHOTS = [4, 4, 5, 5, 6, 6, 7, 7];
 const TOWER_SW = ['검병', '군단병', '장검사', '판금검사', '근위대', '돌격근위대', '돌격보병', '강습보병'];
 TOWER_LV.forEach((te, lv) => { const u = U[TOWER_SW[lv]], red = 0.06 * u.av / (1 + 0.06 * u.av);
-  te.dmg = Math.max(lv ? TOWER_LV[lv - 1].dmg : 0, Math.ceil(u.hp / 3.7 / (1 - red) / TOWER_DMG_MULT)); te.max = round10(te.max * u.dmg / u.dmg0); });
+  te.dmg = Math.max(lv ? TOWER_LV[lv - 1].dmg : 0, Math.ceil((u.hp + (u.ride ? u.ride.hp : 0)) / (TOWER_SHOTS[lv] - 0.3) / (1 - red) / TOWER_DMG_MULT)); /* 12-11 사용자: 타워 단계가 오를수록 더 여러 발을 맞혀야 잡게(판이 조금 더 쉽게 끝나도록) — 4 · 4 · 5 · 5 · 6 · 6 · 7 · 7발. 장갑차를 탄 보병은 장갑차 체력까지 */ te.max = round10(te.max * u.dmg / u.dmg0); });
 [0, 1, 2, 3].forEach(e => { const u = U[TOWER_SW[e * 2]]; BASE_MAX[e] = Math.round(BASE_MAX[e] * u.dmg / u.dmg0 / 100) * 100; CITY_MISSILE.dmg[e] = Math.round(CITY_MISSILE.dmg[e] * u.hp / u.hp0); });
 for (const k of Object.keys(BLD_HP)) BLD_HP[k] = Math.round(BLD_HP[k] * 1.5);
 // 유닛의 방어 타입을 시대 것으로 옮김(위 ARMOR): 옛 타입 + 시대 → 새 타입. 배는 선체, 현대 공중은 기체. 현대 정예 보병은 방탄복, 7단계 견인포는 경장갑
