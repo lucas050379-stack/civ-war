@@ -485,12 +485,12 @@ Object.assign(BUILD, {
   거상:     LM(0, 700, 20, 90, '골드 + 주변', '해상 비콘당 턴마다 금 +40 · 둘레 배 공격 +20%', { seaGold: 94, aura: [{ r: 700, atk: { f: 'ship', m: 1.2 } }] }, { sea: true }),
   피라미드: LM(0, 800, 10, 90, '상시', '건물 짓는 금 10% 할인', { buildSpd: 1 }),
   공중정원: LM(0, 600, 30, 90, '상시', '식량 턴마다 +3', { food: 6 }),
-  콜로세움: LM(0, 700, 20, 90, '인첸트 + 유닛', '검 갈래 흡혈 20% · 다 지으면 검투사 3기', { steal: { f: 'sword', r: 0.2 }, spawn: { type: '검투사', n: 3 } }),
+  콜로세움: LM(0, 700, 20, 90, '인첸트 + 유닛', '검 갈래 흡혈 20% · 다 지으면 검투사 3기', { steal: { f: 'sword', r: 0.2 }, perTurn: '검투사' }, { pop: 2 }),
   장성:     LM(0, 800, 10, 90, '타워 + 주변', '내 쪽 길 위에만. 체력 3000 성벽 타워 · 둘레 타워 초당 체력 15 회복', { wall: { hp: 3000, dmg: 33, av: 15 }, aura: [{ r: 450, slow: 0.6 }] }, { wall: true }),
   // 중세 (8)
   대도서관:   LM(1, 1000, 30, 100, '연구 + 골드', '대학교 대신 중세 기술 연구 · 턴마다 금 +40', { research: 1, rqAdd: 2, resCost: 0.8 }),
   상인길드은행: LM(1, 1100, 20, 100, '골드', '이자율 +2%', { gold: 190 }, { name: '상인 길드 은행' }),
-  기사단본부: LM(1, 1200, 40, 100, '인첸트 + 유닛', '기병 갈래 공격 +20% · 다 지으면 기사 3기', { charge: true, atk: [{ f: 'ground', m: 1.12 }], spawn: { type: '기사', n: 2 } }, { name: '기사단 본부' }),
+  기사단본부: LM(1, 1200, 40, 100, '인첸트 + 유닛', '기병 갈래 공격 +20% · 다 지으면 기사 3기', { charge: true, atk: [{ f: 'ground', m: 1.12 }], perTurn: '기사' }, { name: '기사단 본부', pop: 2 }),
   대성당:     LM(1, 1100, 40, 100, '주변 + 상시', '둘레 아군 초당 체력 4 회복 · 인구 한도 +4', { pop: 7, avAll: 7 }),
   성채:       LM(1, 1300, 20, 100, '타워 + 주변', '내 쪽 길 위에만. 체력 4000 성채 타워 · 둘레 원거리 공격 +20%', { wall: { hp: 4000, dmg: 46, av: 18 }, aura: [{ r: 500, rngAdd: 40 }] }, { wall: true }),
   // 산업 (10)
@@ -686,6 +686,8 @@ for (let t = 0; t <= 9; t++) {
 const STD_UP = UP_COST.map(round10), TOTAL0 = BUILD.전사.g;
 for (const u of Object.values(U)) u.total = TOTAL0 + STD_UP.slice(1, u.tier).reduce((s, v) => s + v, 0) + u.cost;
 BUILD.열기구정찰대.g = U.열기구정찰대.total;
+// 유닛을 내는 랜드마크(12-11 사용자): 한 번 내던 것을 턴마다 1기로 — 생산 건물 노릇을 하므로 값에 그 유닛의 총비용을 더하고 인구는 생산 건물처럼 2
+for (const c of Object.values(BUILD)) if (c.cat === 'landmark' && c.fx.perTurn) { c.g += U[c.fx.perTurn].total; c.desc = fxDesc(c); }
 // 다음 단계로 올릴 때 '이미 낸 값': 절약형은 보통 유닛만큼 낸 것으로 침(12-11 사용자: 절약형을 가도 다음 단계 값은 같아야 — 약한 유닛으로 버틴 만큼 그 길에서 밀리는 게 값)
 for (const u of Object.values(U)) u.paid = u.cheap ? TOTAL0 + STD_UP.slice(1, u.tier + 1).reduce((s, v) => s + v, 0) : u.total;
 // 스탯 = 총비용(12-11 사용자 — 「돈 써서 올려도 공격이 거의 같다」 · 절약형이 이전 유닛보다 약했음). 사용자가 고른 「중간」: 체력 · 공격 ∝ (총비용 ÷ 150)^0.75

@@ -72,6 +72,9 @@ assert(!U['군단병'].cheap && upCost(b, '군단병') >= UP_COST[2] * 0.8 - 5);
 assert(upCost({ type: '전사' }, '야만전사') <= UP_COST[1] * 0.75 * 1.25); // 절약형으로 올리는 값이 25% 쌈(12-09 사용자)
 assert.equal(upCost({ type: '복엽기' }, '폭격기'), U.폭격기.total - U.복엽기.total, '올리는 값 = 총비용의 차'); assert.equal(upCost({ type: '야만전사' }, U.야만전사.next[0]), U[U.야만전사.next[0]].cost, '절약형에서 다음 단계 값은 보통과 같음(12-11 사용자)'); assert(upCost({ type: '복엽기' }, '폭격기') > U.폭격기.cost + UP_COST[7] * 0.9, '6→8 은 건너뛴 7단계 값도 듦(12-10 사용자)');
 for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(!(u.rng > 110 && U[n].rng <= 60), `${k} → ${n}: 원거리에서 근접으로 급변하면 안 됨(12-11 사용자)`);
+{ const gl = newGame(), sl = gl.sides[0]; sl.gold = 99999; sl.era = 3; sl.techs = Object.keys(TECH); const id = startBuild(gl, 0, '콜로세움', 80, 3250), b = sl.bld.find(b => b.id === id); b.prog = 1; finish(gl, sl, b);
+  assert.equal(gl.units.length, 0, '다 지을 때 한꺼번에 내지 않음'); settleTurn(gl); settleTurn(gl); assert.equal(gl.units.filter(u => u.type === '검투사').length, 2, '콜로세움: 턴마다 검투사 1기(12-11 사용자)');
+  assert.equal(BUILD.콜로세움.pop, 2); assert(BUILD.콜로세움.g >= 700 + U.검투사.total - 10, '값에 유닛 총비용 포함'); }
 // 총비용 = 스탯(12-11 사용자): 올릴 때마다 값이 들고, 같은 역할이면 총비용이 큰 유닛이 더 셈 · 절약형은 이전 유닛보다 세고 같은 단계 보통 유닛보다 약함
 for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(upCost({ type: k }, n) >= 10, `${k} → ${n} 값 ${upCost({ type: k }, n)}`);
 { const pw = k => U[k].hp * U[k].dmg / U[k].cd; for (const [a, c, b] of [['전사', '야만전사', '검병'], ['검병', '농민병', '군단병'], ['군단병', '용병', '장검사']]) assert(pw(a) < pw(c) && pw(c) < pw(b), `절약형 ${c}: ${a} < ${c} < ${b}`);
