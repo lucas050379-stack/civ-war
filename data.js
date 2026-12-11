@@ -26,12 +26,12 @@ const ATK_TYPES = ['slash', 'thrust', 'crush', 'arrow', 'shot', 'bullet', 'auto'
 // tier: 업그레이드 단계(0 기본 · 1~2 고대 · 3~4 중세 · 5~6 산업 · 7~8 현대) · era: 그 단계의 시대 · n: 턴마다 나오는 수(항상 1, 12-09 사용자)
 // line: 갈래(sword · spear · bow · cav · barb · siege · 배는 shipA 돌격함 · shipB 포격함 · shipC 특수함) · cheap: 절약형(그 유닛으로 올리는 값 25% 할인)
 // cav · gun · aa · air · armor · ship: 성질 · vs: 상대 성질별 추가 배율 · land: 배가 상륙하면 바뀌는 유닛 · req: 필요 기술
-const TIER_ERA = [0, 0, 0, 1, 1, 2, 2, 3, 3]; // 시대마다 2단계(12-09 사용자)
+const TIER_ERA = [0, 0, 0, 1, 1, 2, 2, 3, 3, 3]; // 9단계는 비행기 스트라이커뿐(12-10 사용자) // 시대마다 2단계(12-09 사용자)
 // 12-10 사용자(B안): 같은 시대 안은 체력 · 공격 +20%, 시대가 바뀌는 단계(2→3 · 4→5 · 6→7)는 +35%. 0 · 1단계는 그대로
 // 유닛마다 따로 정한 체력 · 공격(o.hp · o.dmg)은 옛 단계 값(TIER_HP0 · TIER_DMG0) 기준이라 같은 비율로 옮긴다(unit 안)
-const STEP = [0, 0, 1.2, 1.35, 1.2, 1.35, 1.2, 1.35, 1.2], grow = b => b.map((v, t) => t < 2 ? v : (b[t] = b[t - 1] * STEP[t]));
-const TIER_HP0 = [120, 180, 240, 330, 390, 450, 520, 600, 850], TIER_DMG0 = [10, 14, 18, 25, 29, 34, 39, 45, 60];
-const TIER_HP = grow([...TIER_HP0]), TIER_DMG = grow([...TIER_DMG0]), TIER_AV = [0, 2, 3, 5, 5, 6, 7, 8, 9];
+const STEP = [0, 0, 1.2, 1.35, 1.2, 1.35, 1.2, 1.35, 1.2, 1.2], grow = b => b.map((v, t) => t < 2 ? v : (b[t] = b[t - 1] * STEP[t]));
+const TIER_HP0 = [120, 180, 240, 330, 390, 450, 520, 600, 850, 1000], TIER_DMG0 = [10, 14, 18, 25, 29, 34, 39, 45, 60, 72];
+const TIER_HP = grow([...TIER_HP0]), TIER_DMG = grow([...TIER_DMG0]), TIER_AV = [0, 2, 3, 5, 5, 6, 7, 8, 9, 10];
 const ROLE = { // 역할별 틀(유닛마다 o 로 덮어씀)
   melee:   { rng: 18, spd: 40, cd: 1, hp: 1, dmg: 1 },
   pike:    { rng: 28, spd: 38, cd: 1, hp: 1, dmg: 0.75, vs: { cav: 2.5 } },
@@ -60,7 +60,7 @@ const SHIP_HP = 0.4;
 // 12-09 사용자: 6:6 이 다음 유닛이 올 때를 넘겨 1.5턴(약 45초) 싸우게 → 체력 2배(4배는 2~4턴이라 너무 길다는 사용자 정정)
 const HP_MULT = 2;
 // 타워 공격 배율 — 12-09 사용자: 공격력은 처음 값 그대로(1). 조절할 때 쓰려고 남김, 화면 표시도 이 배율을 곱한 값
-const TOWER_DMG_MULT = 1;
+const TOWER_DMG_MULT = 2; // 12-10 사용자: 타워 공격이 낮아 보임 — 유닛 체력은 2배(HP_MULT)인데 타워 공격은 그대로라 검병 하나에 13발이었음 → 9발
 // 고대(밸런스를 맞춰 둔 값 그대로)
 unit('전사', 0, 'melee', 'slash', 'none', 'sword', { hp: 120, dmg: 10, av: 0 });
 unit('검병', 1, 'melee', 'slash', 'mail', 'sword', { hp: 190, dmg: 14, spd: 38, av: 2 });
@@ -402,15 +402,35 @@ Object.assign(NEXT, {
   비행선폭격대: ['체펠린', '복엽기'], 체펠린: ['정찰기', '폭격기'], 관측기구대: ['정찰기', '공격헬기'],
   정찰기: ['공격헬기', '전투기', '대전차헬기'],
 });
+// 모함 갈래(12-10 사용자: 배도 지상처럼 5단계부터 비행기와 함께 나오는 배 — 특수함과 별개, 공중으로 분류). line 'shipAir'
+// 턴마다 배 1척 + 함재기 1기가 함께 나옴(carrier). 한 번 모함이 되면 다음도 모함만. 비행 기술이 있어야 함
+unit('기구모함', 5, 'ship', 'shot', 'wood', 'shipAir', { carrier: '열기구정찰대', spd: 55 });
+unit('수상기모함', 6, 'ship', 'bullet', 'steel', 'shipAir', { carrier: '복엽기', spd: 60 });
+unit('경항공모함', 7, 'ship', 'auto', 'steel', 'shipAir', { carrier: '정찰기', rng: 100 });
+U.항공모함.line = 'shipAir';
+Object.assign(NEXT, { 기구모함: ['수상기모함'], 수상기모함: ['경항공모함'], 경항공모함: ['항공모함'],
+  화공선: [...NEXT.화공선, '기구모함'], 코그선: [...NEXT.코그선, '기구모함'], 사략선: [...NEXT.사략선, '수상기모함'], 어뢰정: [...NEXT.어뢰정, '경항공모함'] });
+// 요격기(12-10 사용자: 공중만 공격하는 비행기) — 땅은 못 때리고 공중에 3배. 복엽기에서 올림
+unit('요격기', 7, 'air', 'auto', 'wood', 'air', { aa: true, airOnly: true, vs: { air: 3 }, spd: 100 });
+// 스트라이커(12-10 사용자: 9단계 비행기 — 땅 · 공중 모두 범위 공격). 8단계 비행기는 모두 스트라이커로 갈 수 있음
+unit('스트라이커', 9, 'air', 'blast', 'wood', 'air', { aa: true, aoe: 30, aoeAir: true, rng: 150, spd: 110 });
+Object.assign(NEXT, { 복엽기: ['요격기', ...NEXT.복엽기], 요격기: ['전투기', '대전차헬기'] });
+for (const k of Object.keys(U)) if (U[k].air && U[k].tier === 8) NEXT[k] = ['스트라이커'];
+Object.assign(REQ, { 요격기: ['비행', '무선통신'], 스트라이커: ['비행', '유도무기', '레이더'] });
+// 핵잠수함(12-10 사용자: 해상에 핵잠수함이 없음): 특수함 갈래의 마지막 — 잠수함에서 올림. 멀리서 미사일 한 방(강철 · 항공기에 강함, 사람엔 약함)
+unit('핵잠수함', 8, 'ship', 'missile', 'steel', 'shipC', { rng: 200, spd: 60 });
+Object.assign(NEXT, { 잠수함: ['핵잠수함', ...NEXT.잠수함] }); LAND.핵잠수함 = '미사일보병'; REQ.핵잠수함 = ['유도무기', '내연기관'];
+Object.assign(LAND, { 기구모함: '소총병', 수상기모함: '연발소총병', 경항공모함: '기관총사수' });
+Object.assign(REQ, { 기구모함: ['비행'], 수상기모함: ['비행', '전신'], 경항공모함: ['비행', '내연기관'] });
 for (const [k, v] of Object.entries(NEXT)) U[k].next = v;
 for (const [k, v] of Object.entries(LAND)) U[k].land = v;
 for (const [k, v] of Object.entries(REQ)) U[k].req = v;
 
-const UP_COST = [0, 225, 260, 340, 390, 510, 590, 760, 870]; // 업그레이드 값(단계별) — 12-10 B안: 같은 시대 안 +15%, 시대 바뀔 때 +30% 쯤(힘 1.44배 · 1.82배에 맞춤)
+const UP_COST = [0, 225, 260, 340, 390, 510, 590, 760, 870, 1040]; // 업그레이드 값(단계별) — 12-10 B안: 같은 시대 안 +15%, 시대 바뀔 때 +30% 쯤(힘 1.44배 · 1.82배에 맞춤)
 // 생산 건물 업그레이드 시간(초, 올라갈 단계별) — 12-09 사용자: 업그레이드에도 시간, 고급일수록 조금씩 늘어남. 올리는 동안 하던 유닛은 계속 나옴
 // 돕는 일꾼이 지은 몫에 매기는 값 비율 — 혼자 끝까지 도우면 건물 값의 약 10%(전엔 붙을 때 10% 한 번에)
-const HELP_COST = 0.25;
-const UP_TIME = [0, 10, 13, 16, 18, 20, 22, 24, 28];
+const HELP_COST = 0.125; // 12-10 사용자: 함께 지을 때 드는 값 절반(혼자 끝까지 도우면 건물 값의 약 5%)
+const UP_TIME = [0, 10, 13, 16, 18, 20, 22, 24, 28, 32];
 
 // 경제(영상 점수판 · 자원 줄에서 읽음, 12-09): 금은 턴당 약 300 기본, 식량은 귀한 자원 — 기본 + 하단 비콘만
 // 12-09 사용자 정정: 금(해상) 기본 300 · 양 끝 비콘 +20 · 가운데 비콘 +40 / 식량(하단) 기본 1 · 양 끝 비콘 +1 · 가운데 비콘 +2
@@ -424,7 +444,7 @@ const ECON = { startGold: 600, startFood: 50, baseGold: 300, seaGold: 20, seaMid
 const BUILD = {
   전사:   { name: '전사 양성소', cat: 'prod', g: 150, f: 0, pop: 2, time: 6, desc: '턴마다 전사가 나옴 → 검 · 창 · 활 · 기병 · 야만으로 갈래' },
   노포:   { name: '노포 공방', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, desc: '턴마다 노포가 나옴(공성)' },
-  열기구정찰대: { name: '비행장', cat: 'prod', era: 2, g: 300, f: 0, pop: 2, time: 10, desc: '산업 시대부터. 턴마다 열기구정찰대가 나옴 → 공중 갈래(공중은 다시 땅으로 내려오지 않음)' },
+  열기구정찰대: { name: '비행장', cat: 'prod', era: 2, g: 300, f: 0, pop: 2, time: 10, req: ['비행'], desc: '산업 시대 · 비행 기술이 있어야 지음(12-10 사용자). 턴마다 열기구정찰대가 나옴 → 공중 갈래(공중은 다시 땅으로 내려오지 않음)' },
   갤리선: { name: '부두', cat: 'prod', g: 225, f: 0, pop: 2, time: 8, coast: true, desc: '바닷가에만. 턴마다 갤리선이 나옴 → 상륙하면 검병' },
   망루:   { name: '망루', cat: 'watch', g: 180, f: 0, pop: 0, time: 8, desc: '내 쪽 절반의 길 위에만. 시대가 올라가도 그대로' },
   // lv: 업그레이드되는 건물(12-09 사용자). 한 단계 = 같은 건물 하나 더(값 · 인구 · 효과 같음, 자리만 아낌). 최대 단계는 시대 + 2
@@ -574,6 +594,8 @@ for (const c of Object.values(BUILD)) if (c.cat === 'landmark') {
 const TOWN_KEYS = Object.keys(BUILD).filter(k => BUILD[k].cat === 'town');
 // 건물 체력 · 장갑(요새) — 12-09 사용자: 모든 건물에 체력, 적은 건물을 부수며 올라온다
 const BLD_HP = { prod: 1200, town: 800, lib: 1000, landmark: 3000, watch: 500 }, BLD_AV = 5;
+// 처음(고대) 건물은 짓는 시간 절반(12-10 사용자) — 단계 올리기 시간은 그대로(time0)
+for (const c of Object.values(BUILD)) if (!c.era && c.cat !== 'landmark') { c.time0 = c.time; c.time /= 2; }
 const LANDMARKS = Object.keys(BUILD).filter(k => BUILD[k].cat === 'landmark');
 
 // ── 기술 — 그 시대 연구 건물(도서관 · 대학교 · 실험실 · 연구소)에서 한 번에 하나. req: 먼저 익힐 기술
@@ -600,14 +622,41 @@ const WORKERS = [{ name: '고대 일꾼', g: 150, speed: 1 }, { name: '중세 �
 const INVENTORS = [{ name: '고대의 발명가', g: 250, speed: 1 }, { name: '중세의 발명가', g: 300, speed: 1.25 }, { name: '산업의 발명가', g: 350, speed: 1.5 }, { name: '현대의 발명가', g: 400, speed: 1.75 }];
 // 길 타워: 영상 정보 칸 그대로(늙은 망루 1200 · 27~40 · 장갑 10 / 향상된 망루 1800 · 38~55 · 장갑 15), 산업 · 현대는 제안
 // rng: 시대마다 사거리도 조금씩 늘어남(12-10 사용자) — 공성(230~)은 여전히 밖에서 칠 수 있게
+// 타워 단계(12-10 사용자: 시대가 아니라 특정 연구로 · 단계를 더 많이): 아래 기술을 하나 익힐 때마다 길 타워가 한 단계 오름(익힌 개수 = 단계)
+const TOWER_TECH = ['석공', '축성', '화약', '강철', '소총', '기관총', '유도무기'];
+// 공격(12-10 사용자: 단일 대상 타워는 같은 시대 검사를 4발에 — 처음엔 궁수 4발이었다가 올림) — n단계 타워가 n+1 단계 검 유닛을 4발(공격 배율 TOWER_DMG_MULT 2 포함)
+const TOWER_LV = [
+  { name: '늙은 망루', max: 1200, dmg: 58, av: 10, rng: 200 }, { name: '석조 망루', max: 1450, dmg: 79, av: 12, rng: 205 },
+  { name: '향상된 망루', max: 1800, dmg: 103, av: 15, rng: 210 }, { name: '화포 망루', max: 2150, dmg: 136, av: 17, rng: 215 },
+  { name: '포대', max: 2600, dmg: 174, av: 20, rng: 220 }, { name: '강화 포대', max: 3050, dmg: 218, av: 22, rng: 225 },
+  { name: '벙커', max: 3600, dmg: 215, av: 25, rng: 235 }, { name: '미사일 포대', max: 4200, dmg: 293, av: 28, rng: 245 }];
 const TOWER_ERA = [{ name: '늙은 망루', max: 1200, dmg: 33, av: 10, rng: 200 }, { name: '향상된 망루', max: 1800, dmg: 46, av: 15, rng: 210 },
   { name: '포대', max: 2600, dmg: 65, av: 20, rng: 220 }, { name: '벙커', max: 3600, dmg: 90, av: 25, rng: 235 }];
 const BASE_MAX = [2500, 3500, 4500, 6000];
+// 도시 미사일(12-10 사용자: 본진도 미사일을 쏘고 시대가 오를수록 세짐) — 시대별 피해(길 타워의 1.5배 안팎) · 쏘는 간격(초) · 사거리(길단위)
+const CITY_MISSILE = { dmg: [50, 70, 100, 140], cd: 1.5, rng: 230 };
 
 // 포병(공성 갈래의 포탄 유닛)은 건물 · 타워 · 탈것 잡이: 사람에게는 피해 SIEGE_SOFT 배, 체력도 SIEGE_HP 배로 낮춤(12-10 측정: 같은 값 6:6 에서 포병 편 40/40 승이었음)
 const SIEGE_SOFT = 0.8, SIEGE_HP = 0.85;
 const SIEGE_AOE = 24; // 범위 반지름(길단위): 40 은 길 폭 전체를 덮어 한 발에 6기가 다 맞았음 → 옆 자리 한둘만
 for (const d of Object.values(U)) if (d.line === 'siege' && d.atk === 'shell') { d.soft = SIEGE_SOFT; d.hp = Math.round(d.hp * SIEGE_HP); d.aoe = SIEGE_AOE; }
+// 배의 성격(12-10 사용자: 후반에도 튼튼 · 범위 · 한 방 등 다양해야 — 시대가 오른다고 모두 범위가 넓어지지 않음).
+// 같은 시대 배는 체력 · 공격이 같았음 → 성격마다 배율(초당 피해 × 체력이 크게 어긋나지 않게). 범위는 몇몇 배만, 중세 후기(4단계)부터
+const SHIP_STYLE = {
+  튼튼: { hp: 1.45, dmg: 0.75, cd: 1, ships: ['전투갤리', '3단노선', '코그선', '철갑선', '무장수송선', '상륙정', '상륙함'] },
+  범위: { hp: 0.9, dmg: 0.8, cd: 1.4, ships: ['갤리어스', '포함', '장갑포함'], aoe: { 갤리어스: 16, 포함: 24, 장갑포함: 30 } },
+  '한 방': { hp: 0.9, dmg: 2.4, cd: 2.2, ships: ['화공뗏목', '화공갤리', '그리스의불', '화공선', '어뢰정', '잠수함', '전함', '핵잠수함'], aoe: { 전함: 16 } },
+  연사: { hp: 1, dmg: 0.45, cd: 0.45, ships: ['사략선', '구축함'] },
+  모함: { hp: 0.8, dmg: 0.5, cd: 1, ships: ['기구모함', '수상기모함', '경항공모함', '항공모함'] }, // 배는 약하고 함재기가 싸움
+};
+for (const [style, s] of Object.entries(SHIP_STYLE)) for (const k of s.ships) { const d = U[k]; if (!d) continue;
+  d.style = style; d.hp = Math.round(d.hp * s.hp); d.dmg = Math.round(d.dmg * s.dmg); d.cd = Math.round(d.cd * s.cd * 100) / 100; if (s.aoe && s.aoe[k]) d.aoe = s.aoe[k]; }
+// 다연장(12-10 사용자 영상): 로켓이 쏘는 방향으로 길게 흩어져 떨어짐 — 앞뒤 aoeLen · 옆 aoe 의 띠
+for (const k of ['다연장로켓', '자주다연장']) { U[k].aoe = 30; U[k].aoeLen = 110; }
+// 범위 유닛 손질(12-10 사용자: 공성 특화 말고) — 늘 이기던 노포 · 자주다연장 · 전함은 낮추고, 한 발이 약해 늘 지던 범위 배는 올림
+U.노포.dmg = 18; U.노포.aoe = 24;
+for (const k of ['자주다연장', '전함']) U[k].dmg = Math.round(U[k].dmg * 0.88);
+U.포함.dmg = 50; U.장갑포함.dmg = 58;
 // 포병 사거리(12-10 사용자: 영상의 다련장은 화면 한 폭쯤 밖에서 쏨) — 시대가 갈수록 길게, 늘 그 시대 타워(200 · 210 · 220 · 235)보다 김.
 // 봐 주는 아군이 있어야 쏘는 규칙은 그대로
 Object.entries({ 투석기: 250, 트레뷰셋: 255, 사석포: 250, 대포: 280, 박격포: 280, 야포: 300, 중박격포: 300, 강선포: 310, 공성곡사포: 330,
@@ -616,7 +665,7 @@ Object.entries({ 투석기: 250, 트레뷰셋: 255, 사석포: 250, 대포: 280,
 // 단계 기본값의 94~106%, 10 단위. 효율 유닛은 그 75% 를 다시 10 단위로
 const round10 = v => Math.round(v / 10) * 10;
 const unitPower = d => Math.sqrt(d.hp * d.dmg / d.cd) * (1 + Math.min(d.rng, 300) / 600) * (d.aoe ? 1.2 : 1) * (d.n || 1);
-for (let t = 0; t <= 8; t++) {
+for (let t = 0; t <= 9; t++) {
   const ks = Object.keys(U).filter(k => U[k].tier === t), med = ks.map(k => unitPower(U[k])).sort((a, b) => a - b)[ks.length >> 1];
   // 12-10 사용자: 단계가 바뀔 때 값이 거꾸로면 안 됨 · 한 건물의 선택지끼리 차이가 크면 안 됨 → 힘 차이를 ±6% 안으로만(위 단계가 늘 더 비쌈)
   for (const k of ks) { const r = Math.max(0.94, Math.min(1.06, 1 + (unitPower(U[k]) / med - 1) * 0.3)); U[k].cost = round10(UP_COST[t] * (U[k].cheap ? 0.75 * r : r)); }

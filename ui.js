@@ -1,6 +1,6 @@
 // 시험판 화면 — 워크3 짜임: 위에서 본 큰 지도(화면 이동) · 일꾼으로 짓기 · 전장의 안개
 // 위 메뉴 · 오른쪽 위 점수판 · 아래 콘솔(미니맵 / 정보 / 명령 카드). 나는 서쪽(0), 컴퓨터는 동쪽(1)
-const ME = 0, AI = 1;
+const ME = 0, AI = 1; // ME = 내 플레이어 번호(서쪽 편 0), AI = 상대 편(3:3 에선 상대 셋 모두)
 let G = newGame(), speed = 1, paused = false, last = performance.now(), aiT = 0;
 let sel = null;          // {k:'workers', ids} | {k:'bld', side, id} | {k:'base', side} | {k:'unit', id} | {k:'tower', id}
 let placing = null;      // 짓기 자리 고르는 중인 건물 종류
@@ -19,7 +19,7 @@ const towerPos = towerWorld;
 // ── WebGL 그리기(12-10 사용자: 그리기가 렉의 원인) — 그림(바닥 · 도시 · 건물 · 유닛 · 이펙트 · 안개)은 아래 #gl 에 그래픽 카드로,
 //    글씨 · 체력 막대 · 고리 · 투사체는 위 #cv(투명)에 그대로. WebGL 이 안 되거나 ?gl=0 이면 예전처럼 #cv 하나에 다 그림
 // shortcut: WebGL 문맥을 잃으면(드묾) 그림이 멈춤 — 다시 불러오면 됨. 자주 나오면 webglcontextlost 에서 2D 로 바꾸기
-const GLR = (() => {
+let GLR = (() => {
   const c = $('gl'); if (!c || new URLSearchParams(location.search).get('gl') === '0') { if (c) c.style.display = 'none'; return null; }
   const gl = c.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: true });
   if (!gl) { c.style.display = 'none'; return null; }
@@ -56,12 +56,15 @@ const GLR = (() => {
       put(dx, dy, u0, v0); put(dx + dw, dy, u1, v0); put(dx, dy + dh, u0, v1); put(dx, dy + dh, u0, v1); put(dx + dw, dy, u1, v0); put(dx + dw, dy + dh, u1, v1); n++;
     },
     end: flush,
+    drop(src) { const t = TX.get(src); if (t) { flush(); gl.deleteTexture(t); TX.delete(src); if (cur === t) cur = null; } },
   };
 })();
 // 그림(src 의 sx,sy,sw,sh 부분)을 지금 cx 의 변환 · 투명도 · 덧칠 그대로 (dx,dy,dw,dh) 에 — WebGL 이면 아래 캔버스로
+// 로컬 파일(file://)로 열면 크롬이 그림을 다른 출처로 보아 WebGL 이 보안 오류를 냄(12-10 사용자: 켜지는데 아무것도 없음) → 그때부터 예전 방식(2D)으로
 function blit(src, dx, dy, dw, dh, sx = 0, sy = 0, sw = src.width, sh = src.height, dirty = false) {
-  if (!GLR) return cx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
-  GLR.quad(src, cx.getTransform(), dx, dy, dw, dh, sx, sy, sw, sh, cx.globalAlpha, cx.globalCompositeOperation === 'lighter', dirty);
+  if (GLR) try { return GLR.quad(src, cx.getTransform(), dx, dy, dw, dh, sx, sy, sw, sh, cx.globalAlpha, cx.globalCompositeOperation === 'lighter', dirty); }
+  catch (e) { console.warn('WebGL 그리기를 끄고 2D 로 그립니다:', e.message); GLR.canvas.style.display = 'none'; GLR = null; }
+  cx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 // 화면 안인가(x, y = 그림의 바닥): 그림은 바닥에서 위로 서므로 아래쪽 여유를 크게(12-10 — 화면 밖은 그리지 않음)
 const inView = (x, y) => x > cam.x - 170 && x < cam.x + VW + 170 && y > cam.y - 40 && y < cam.y + VH + 330;
@@ -105,13 +108,12 @@ function loop(now) {
   if (!paused) while (dt > 0 && !G.over) {
     const d = Math.min(dt, 0.05);
     step(G, d); dt -= d; aiT += d;
-    if (aiT >= 2) { aiT = 0; aiThink(G, AI); }
+    if (aiT >= (G.diff ? 1 : 2)) { aiT = 0; for (let i = 1; i < G.sides.length; i++) aiThink(G, i); } // 어려움부터는 두 배 자주 판단 // 나 말고 모두 컴퓨터(3:3 은 같은 편 둘 포함)
   }
   const t1 = performance.now();
   scroll(real);
   vis = sources(ME);
-  for (const b of G.sides[AI].bld) if (visible(b.wx + BS / 2, b.wy + BS / 2)) seen.add(b.id);
-  if (visible(BASE_POS[AI].x, BASE_POS[AI].y)) seen.add('base');
+  for (const s of teamPl(G, AI)) { for (const b of s.bld) if (visible(b.wx + BS / 2, b.wy + BS / 2)) seen.add(b.id); const c = cityPos(s); if (visible(c.x, c.y)) seen.add('base' + s.i); }
   pullLog();
   watchAlerts(now);
   draw(); drawMini(); renderTop(); renderBoard(); renderMsgs();
@@ -119,7 +121,7 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 function scroll(dt) {
-  const v = 900 * dt;
+  const v = 1400 * dt; // 지도 2배(12-10)
   if (keys.has('ArrowLeft') || keys.has('a') || (mouse.in && mouse.sx < 10)) cam.x -= v;
   if (keys.has('ArrowRight') || keys.has('d') || (mouse.in && mouse.sx > 1270)) cam.x += v;
   if (keys.has('ArrowUp') || keys.has('w') || (mouse.in && mouse.sy < 10)) cam.y -= v;
@@ -196,7 +198,7 @@ const DECO = (() => {
     const n = Math.round((x1 - x0) * (y1 - y0) / 38000);
     for (let i = 0; i < n; i++) { const k = ['crag_0', 'crag_3', 'rocks', 'rocks', 'pine', 'pine', 'cut_tree'][Math.floor(rnd() * 7)]; out.push({ k, x: x0 + 120 + rnd() * (x1 - x0 - 240), y: y0 + 150 + rnd() * (y1 - y0 - 240), s: SZ[k] * (0.8 + rnd() * 0.4), f: rnd() < 0.5 }); }
   }
-  for (let i = 0; i < 30; i++) { const k = ['oak', 'pine', 'hedge', 'cut_tree'][Math.floor(rnd() * 4)], x = LX0 + 60 + rnd() * (LX1 - LX0 - 120); if (Math.abs(x - W / 2) > RIVER + 50) out.push({ k, x, y: LY[2] + 170 + rnd() * Math.max(10, H - LY[2] - 200), s: SZ[k] * (0.8 + rnd() * 0.4), f: rnd() < 0.5 }); }
+  for (let i = 0; i < 120; i++) { const k = ['oak', 'pine', 'hedge', 'cut_tree'][Math.floor(rnd() * 4)], x = LX0 + 60 + rnd() * (LX1 - LX0 - 120); if (Math.abs(x - W / 2) > RIVER + 50) out.push({ k, x, y: LY[2] + 170 + rnd() * Math.max(10, H - LY[2] - 200), s: SZ[k] * (0.8 + rnd() * 0.4), f: rnd() < 0.5 }); }
   return out.sort((a, b) => a.y - b.y);
 })();
 const ROTOR = /헬기/, PROP = ['복엽기', '정찰기', '체펠린', '비행선폭격대'];
@@ -262,7 +264,8 @@ function drawGhosts(now) {
   }
 }
 // 유닛 그림 크기(긴 쪽 px): 사람 < 기병 < 기계 < 배 · 공중. 단계가 오르면 조금씩 크게
-const unitSize = d => (d.ship ? 116 : d.air ? 100 : d.armor || d.role === 'vehicle' || d.role === 'siege' || d.line === 'siege' && d.tier ? 92 : d.cav ? 84 : 72) * (1 + d.tier * 0.02); // 12-10 사용자: 작아서 멋없음 → 1.5배
+// 12-10 사용자: 작은 배와 큰 배(지상군도) 크기 차이가 적음 → 단계에 따라 크게 벌림. 사람은 조금만, 배 · 탈것 · 공중은 크게(갤리선 84 → 전함 196)
+const unitSize = d => d.ship ? 84 + d.tier * 14 : d.air ? 84 + d.tier * 7 : d.armor || d.role === 'vehicle' || d.role === 'siege' || d.line === 'siege' && d.tier ? 76 + d.tier * 7 : d.cav ? 80 + d.tier * 2 : 66 + d.tier * 1.5;
 const bldSprite = b => {
   const c = BUILD[b.kind];
   if (c.cat === 'prod') { const d = U[b.type]; return 'b_' + d.line + '_' + d.era; }
@@ -280,48 +283,67 @@ function paintLand(c) {
     c.fillStyle = tex('water'); rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 + 20, 60); c.fill();
     c.fillStyle = 'rgba(160,240,220,.22)'; rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0 + 20, 60); c.fill();
   }
+  for (const n of INLET) { c.fillStyle = tex('sand'); rr(n.x0 - 14, n.y0 - 30, n.x1 - n.x0 + 28, n.y1 - n.y0 + 44, 50); c.fill(); c.fillStyle = tex('water'); rr(n.x0, n.y0 - 30, n.x1 - n.x0, n.y1 - n.y0 + 30, 40); c.fill(); c.fillStyle = 'rgba(160,240,220,.22)'; rr(n.x0, n.y0 - 30, n.x1 - n.x0, n.y1 - n.y0 + 30, 40); c.fill(); } // 만: 본진 근처 얕은 바다
+  for (const i of ISLE) { c.fillStyle = tex('sand'); rr(i.x0 - 16, i.y0 - 16, i.x1 - i.x0 + 32, i.y1 - i.y0 + 32, 90); c.fill(); c.fillStyle = tex('grass'); rr(i.x0, i.y0, i.x1 - i.x0, i.y1 - i.y0, 80); c.fill(); } // 섬: 해상 타워 자리
   c.fillStyle = tex('sand'); c.fillRect(0, COAST - 14, W, 30);                           // 바닷가 모래
   c.fillStyle = tex('water'); c.fillRect(W / 2 - RIVER, COAST, RIVER * 2, H - COAST);       // 가운데 강
   c.fillStyle = 'rgba(4,24,70,.3)'; c.fillRect(W / 2 - RIVER, COAST, RIVER * 2, H - COAST);
+  for (const l of [1, 2]) { c.fillStyle = tex('grass'); c.fillRect(W / 2 - RIVER - 2, LY[l] - LANE_HALF - 30, RIVER * 2 + 4, (LANE_HALF + 30) * 2); } // 길 폭만큼 강을 덮어 건너는 땅(12-10: 길이 넓어져 유닛이 물 위를 걷던 것)
   for (const [x0, y0, x1, y1] of REGIONS) { // 땅 덩이: 둘레가 흙길, 속은 지나갈 수 없는 바위
     c.strokeStyle = tex('dirt'); c.lineWidth = 46; rr(x0, y0, x1 - x0, y1 - y0, 90); c.stroke();
     c.fillStyle = tex('cave_rock'); rr(x0 + 30, y0 + 30, x1 - x0 - 60, y1 - y0 - 60, 70); c.fill();
     c.fillStyle = tex('rock_top'); rr(x0 + 70, y0 + 70, x1 - x0 - 140, y1 - y0 - 140, 50); c.fill();
   }
-  for (const l of [1, 2]) { c.fillStyle = tex('dirt'); c.fillRect(LX0 - 40, LY[l] - 40, LX1 - LX0 + 80, 80); }
-  for (const s of [0, 1]) { // 도시에서 길 셋으로 가는 세로 흙길 · 도시 둘레 자갈길
-    const vx = s ? LX1 + 40 : LX0 - 40, bp = BASE_POS[s];
-    c.fillStyle = tex('dirt'); c.fillRect(vx - 30, COAST, 60, LY[2] - COAST + 40);
+  for (const l of [1, 2]) for (const [a, b] of HILLS) { // 언덕: 밝은 높은 땅 + 가장자리 비탈 그늘(12-10)
+    const x0 = Math.max(LX0 - 160, LX0 + a * PX), x1 = Math.min(LX1 + 160, LX0 + b * PX), y0 = LY[l] - LANE_HALF - 70, y1 = LY[l] + LANE_HALF + 70;
+    c.fillStyle = 'rgba(255,250,200,.10)'; c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    for (const [ex, dir] of [[x0, -1], [x1, 1]]) { if (ex <= LX0 - 160 || ex >= LX1 + 160) continue; const gr = c.createLinearGradient(ex, 0, ex + dir * 46, 0); gr.addColorStop(0, 'rgba(20,40,10,.38)'); gr.addColorStop(1, 'rgba(20,40,10,0)'); c.fillStyle = gr; c.fillRect(Math.min(ex, ex + dir * 46), y0, 46, y1 - y0); }
+  }
+  for (const l of [1, 2]) { c.fillStyle = tex('dirt'); c.fillRect(LX0 - 40, LY[l] - 50, LX1 - LX0 + 80, 100); for (const e of [-1, 1]) c.fillRect(LX0 - 40, LY[l] + e * (LANE_HALF + 10) - 14, LX1 - LX0 + 80, 28); } // 길: 가운데 흙길 + 양쪽 가장자리 길(영상의 넓은 중앙 길)
+  for (const s of [0, 1]) { const vx = s ? LX1 + 40 : LX0 - 40; c.fillStyle = tex('dirt'); c.fillRect(vx - 30, COAST, 60, LY[2] - COAST + 40); } // 길 셋을 잇는 세로 흙길
+  for (const p of G.sides) { // 도시마다 세로 길로 가는 흙길 · 도시 둘레 자갈길(3:3 은 편마다 셋)
+    const vx = p.team ? LX1 + 40 : LX0 - 40, bp = cityPos(p);
     c.strokeStyle = tex('dirt'); c.lineWidth = 60; c.beginPath(); c.moveTo(bp.x, bp.y); c.lineTo(vx, bp.y); c.stroke();
     c.fillStyle = tex('pave'); c.beginPath(); c.arc(bp.x, bp.y, 225, 0, 7); c.fill();
   }
   c.lineWidth = 1;
 }
-let GROUND_IMG = null;
 const landReady = () => Object.keys(TEX).length === Object.keys(TEX_FALLBACK).length && DECO.every(o => spr('d_' + o.k, 0));
-function bakeLand() { // 지도 전체(3200×2600)를 한 장에 — 나무 · 바위도 함께(유닛이 안 다니는 곳이라 가려질 일이 없음)
-  GROUND_IMG = document.createElement('canvas'); GROUND_IMG.width = W; GROUND_IMG.height = H;
-  const c = GROUND_IMG.getContext('2d'); c.imageSmoothingQuality = 'high'; paintLand(c);
-  c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 5; c.shadowOffsetX = 2; c.shadowOffsetY = 3;
-  for (const o of DECO) { const im = spr('d_' + o.k, 0), s = o.s / Math.max(im.width, im.height), w = im.width * s, h = im.height * s;
-    c.save(); c.translate(o.x, o.y); if (o.f) c.scale(-1, 1); c.drawImage(im, -w / 2, -h, w, h); c.restore(); }
+// 바닥 조각(12-10 지도 2배): 6400×5200 한 장은 너무 커서 1024 칸 조각을 처음 보일 때 구워 두고 오래 안 본 것부터 버림 — 나무 · 바위도 함께
+const TILE = 1024, TILES = new Map(); let tilesReady = false;
+function groundTile(tx, ty) {
+  const k = tx + ',' + ty; let c = TILES.get(k);
+  if (c) { TILES.delete(k); TILES.set(k, c); return c; } // 최근 것은 뒤로
+  c = document.createElement('canvas'); c.width = c.height = TILE;
+  const x = c.getContext('2d'), X0 = tx * TILE, Y0 = ty * TILE; x.imageSmoothingQuality = 'high';
+  x.translate(-X0, -Y0); x.beginPath(); x.rect(X0, Y0, TILE, TILE); x.clip(); paintLand(x); // 무늬는 지도 좌표에 붙어 조각끼리 이어짐
+  x.shadowColor = 'rgba(0,0,0,.55)'; x.shadowBlur = 5; x.shadowOffsetX = 2; x.shadowOffsetY = 3;
+  for (const o of DECO) { if (o.x < X0 - 200 || o.x > X0 + TILE + 200 || o.y < Y0 - 20 || o.y > Y0 + TILE + 260) continue;
+    const im = spr('d_' + o.k, 0); if (!im) continue; const s = o.s / Math.max(im.width, im.height), w = im.width * s, h = im.height * s;
+    x.save(); x.translate(o.x, o.y); if (o.f) x.scale(-1, 1); x.drawImage(im, -w / 2, -h, w, h); x.restore(); }
+  TILES.set(k, c);
+  if (TILES.size > 24) { const [ok, oc] = TILES.entries().next().value; TILES.delete(ok); if (GLR) GLR.drop(oc); }
+  return c;
 }
 function draw() {
   if (GLR) { GLR.begin(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cv.width, cv.height); } // 위 #cv 는 투명하게 비우고 글씨 · 막대만
   cx.setTransform(RES, 0, 0, RES, 0, 0); // 게임 좌표(1280×512)로 그리면 실제 픽셀로 늘어남
   cx.imageSmoothingQuality = 'high'; // 큰 그림을 줄여 그릴 때 거칠지 않게(12-10)
   cx.save(); cx.translate(-cam.x, -cam.y);
-  // 땅 · 바다 · 길 · 나무 · 바위: 한 번 구워 둔 그림(GROUND_IMG)에서 보이는 부분만 — 다 불러오기 전에는 그때그때 칠함
-  if (!GROUND_IMG && landReady()) bakeLand();
-  if (GROUND_IMG) { const sh = Math.min(VH, H - cam.y); blit(GROUND_IMG, cam.x, cam.y, VW, sh, cam.x, cam.y, VW, sh); } else paintLand(cx);
+  // 땅 · 바다 · 길 · 나무 · 바위: 구워 둔 조각(groundTile)에서 보이는 것만 — 다 불러오기 전에는 그때그때 칠함
+  // 바닥은 늘 조각으로(위 #cv 에 칠하면 WebGL 그림을 덮음 — 12-10 그림이 늦게 오는 동안 건물 · 유닛이 안 보이던 것). 다 불러오면 조각을 다시 구움
+  { const ready = landReady(); if (ready !== tilesReady) { tilesReady = ready; for (const c of TILES.values()) if (GLR) GLR.drop(c); TILES.clear(); } }
+  { for (let ty = Math.floor(cam.y / TILE); ty * TILE < Math.min(H, cam.y + VH); ty++) for (let tx = Math.floor(cam.x / TILE); tx * TILE < Math.min(W, cam.x + VW); tx++) blit(groundTile(tx, ty), tx * TILE, ty * TILE, TILE, TILE); }
   cx.lineWidth = 1;
   // 건설 격자(짓는 중일 때만)
   if (placing) {
     cx.strokeStyle = 'rgba(255,255,255,.07)';
     for (let x = 0; x <= W; x += GRID) { cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, H); cx.stroke(); }
     for (let y = 0; y <= H; y += GRID) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(W, y); cx.stroke(); }
+    cx.strokeStyle = 'rgba(255,255,255,.22)'; // 구획 선(4×4칸): 랜드마크 하나 또는 건물 넷이 들어가는 칸(12-10 사용자)
+    for (let x = 0; x <= LX0; x += BLOCK) { cx.beginPath(); cx.moveTo(x, BLOCK_Y0); cx.lineTo(x, H); cx.stroke(); }
+    for (let y = BLOCK_Y0; y <= H; y += BLOCK) { cx.beginPath(); cx.moveTo(0, y); cx.lineTo(LX0, y); cx.stroke(); }
   }
-  if (!GROUND_IMG) for (const o of DECO) { if (o.x < cam.x - 150 || o.x > cam.x + VW + 150 || o.y < cam.y - 20 || o.y > cam.y + VH + 260) continue; const im = spr('d_' + o.k, 0); if (im) drawSpr(im, o.x, o.y, o.s, o.f); }
   // 비콘
   for (const b of G.beacons) {
     const x = LX0 + b.x * PX, y = LY[b.lane] - 60;
@@ -339,30 +361,30 @@ function draw() {
   const things = [], labels = []; // y 순서로 그릴 것 · 그 위에 얹을 이름
   // 본진
   for (const s of G.sides) {
-    if (s.i === AI && !seen.has('base')) continue;
-    const p = BASE_POS[s.i];
+    if (s.team === AI && !seen.has('base' + s.i)) continue;
+    const p = cityPos(s);
     if (!inView(p.x, p.y + 140)) continue;
     things.push({ y: p.y + 95, f: () => {
-    cityArt(s, p);
-    cx.fillStyle = '#fff'; cx.font = 'bold 16px sans-serif'; cx.textAlign = 'center'; cx.fillText(`${ERAS[s.era]}도시`, p.x, p.y + 118); cx.textAlign = 'left';
-    hpBar(p.x - 60, p.y - 150, 120, s.baseHp / s.baseMax, 5); // 도시 그림 위
+    if (s.out) cx.globalAlpha = 0.45; cityArt(s, p); cx.globalAlpha = 1; // 무너진 도시는 흐리게(건물은 남아 생산)
+    cx.fillStyle = s.out ? '#aaa' : '#fff'; cx.font = 'bold 16px sans-serif'; cx.textAlign = 'center'; cx.fillText(s.out ? '무너진 도시' : G.sides.length > 2 ? `${pname(G, s.i)} · ${ERAS[s.era]}도시${s.i === ME ? ' (나)' : ''}` : `${ERAS[s.era]}도시`, p.x, p.y + 118); cx.textAlign = 'left';
+    if (!s.out) hpBar(p.x - 60, p.y - 150, 120, s.baseHp / s.baseMax, 5); // 도시 그림 위
     if (sel && sel.k === 'base' && sel.side === s.i) ring(p.x, p.y + 20, 130, 100);
     } });
   }
   // 건물 (적은 본 적 있는 것만)
   for (const s of G.sides) for (const b of s.bld) {
-    if (s.i === AI && !seen.has(b.id)) continue;
+    if (s.team === AI && !seen.has(b.id)) continue;
     const ox = b.wx, oy = b.wy;
     if (!inView(ox + BS / 2, oy + BS + 20)) continue;
     things.push({ y: oy + BS + 4, f: () => {
     cx.globalAlpha = b.done ? 1 : 0.55;
-    const bim = spr(bldSprite(b), s.i);
+    const bim = spr(bldSprite(b), s.team);
     if (bim) { // 그림: 칸보다 조금 크게, 바닥을 칸 아래에 맞춤 (둥근 바닥 그림자는 떠 보여서 뺌 — 12-10 사용자)
       drawSpr(bim, ox + BS / 2, oy + BS + 4, b.cat === 'landmark' ? (BUILD[b.kind].wall ? BS * 1.8 : BS * 2.1) : BS * 1.38, false);
       if (b.lv > 1) { cx.fillStyle = '#ffd34a'; cx.font = 'bold 12px sans-serif'; cx.textAlign = 'right'; cx.fillText('Lv' + b.lv, ox + BS - 4, oy + 14); cx.textAlign = 'left'; }
     } else {
       cx.fillStyle = 'rgba(0,0,0,.25)'; cx.fillRect(ox + 4, oy + 6, BS - 4, BS - 4);     // 그림자
-      cx.fillStyle = SIDE_COL[s.i]; cx.fillRect(ox + 2, oy + BS - 6, BS - 4, 4);           // 편 색 띠
+      cx.fillStyle = SIDE_COL[s.team]; cx.fillRect(ox + 2, oy + BS - 6, BS - 4, 4);           // 편 색 띠
       bldArt(b, s, ox, oy);
     }
     { const gt = glow.get(b.id), k = gt ? (performance.now() - gt) / 1200 : 1; // 완료 반응: 금빛 고리가 퍼지며 사라짐
@@ -381,7 +403,7 @@ function draw() {
     const p = towerPos(t);
     if (!inView(p.x, p.y + 24) || t.side === AI && !visible(p.x, p.y)) continue;
     things.push({ y: p.y + 24, f: () => {
-    const tim = spr(t.built ? 'b_망루' : 'b_tower_' + G.sides[t.side].era, t.side);
+    const tim = spr(t.built ? 'b_망루' : 'b_tower_' + Math.min(3, (G.sides[piOf(t)].twLv || 0) >> 1), t.side); // 그림은 두 단계마다(4장)
     if (tim) drawSpr(tim, p.x, p.y + 24, 86, !!t.side);
     else {
       cx.fillStyle = '#2a2a2a'; cx.fillRect(p.x - 16, p.y - 16, 32, 32);
@@ -432,8 +454,9 @@ function draw() {
     const k = Math.min(1, sh.t / sh.dur), to = sh.aoe || !sh.tgt.type ? sh.to : (sh.tgt.hp > 0 ? unitWorld(sh.tgt) : sh.to);
     const p = lerp(sh.from, to, k), arc = sh.aoe ? Math.sin(k * Math.PI) * 40 : 0;
     if (!inView(p.x, p.y) || sh.side === AI && !visible(p.x, p.y)) continue;
-    const atk = sh.type && U[sh.type] ? U[sh.type].atk : G.sides[sh.side].era >= 2 ? 'shell' : 'arrow'; // 타워: 시대에 따라
+    const atk = sh.type && U[sh.type] ? U[sh.type].atk : sh.atk || 'arrow'; // 타워 · 도시: 쏠 때 정해 둔 모양
     const big = !!sh.aoe || ['shell', 'blast', 'missile'].includes(atk);
+    if (k > 0.92 && !sh.fxd && sh.aoeLen) for (let i = 0; i < 6; i++) fxAdd('explosion', to.x + (i / 5 - 0.5) * 2 * sh.aoeLen * PX, to.y - 16 + ((i * 37) % 5 - 2) * sh.aoe * PX * 0.3, 64); // 다연장: 띠를 따라 여러 발
     if (k > 0.92 && !sh.fxd) { sh.fxd = 1; fxAdd(big ? 'explosion' : atk === 'fire' ? 'hit_fire' : atk === 'arrow' || atk === 'thrust' ? 'hit_normal' : 'hit_steel', to.x, to.y - 16, big ? 48 + (sh.aoe || 0) * PX * 1.2 : 34); }
     cx.save(); cx.translate(p.x, p.y - 20 - arc); cx.rotate(Math.atan2(to.y - sh.from.y - Math.cos(k * Math.PI) * arc * 2, to.x - sh.from.x));
     if (atk === 'arrow' || atk === 'thrust') { line([-10, 0, 8, 0], 2, '#efe6cc'); line([8, 0, 4, -2.5], 1.5, '#efe6cc'); line([8, 0, 4, 2.5], 1.5, '#efe6cc'); }
@@ -442,10 +465,17 @@ function draw() {
     else if (atk === 'fire') { cx.fillStyle = '#ff7a1a'; cx.beginPath(); cx.arc(0, 0, 6, 0, 7); cx.fill(); cx.fillStyle = '#ffe680'; cx.beginPath(); cx.arc(1, 0, 3, 0, 7); cx.fill(); }
     else { cx.fillStyle = '#2a211a'; cx.beginPath(); cx.arc(0, 0, sh.aoe ? 6 : 4, 0, 7); cx.fill(); }
     cx.restore();
-    if (sh.aoe && k > 0.85) { cx.strokeStyle = 'rgba(255,160,60,.6)'; cx.beginPath(); cx.arc(sh.to.x, sh.to.y, sh.aoe * PX, 0, 7); cx.stroke(); }
+    if (sh.aoe && k > 0.85) { cx.strokeStyle = 'rgba(255,160,60,.6)'; cx.beginPath(); if (sh.aoeLen) cx.ellipse(sh.to.x, sh.to.y, sh.aoeLen * PX, sh.aoe * PX, 0, 0, 7); else cx.arc(sh.to.x, sh.to.y, sh.aoe * PX, 0, 7); cx.stroke(); }
   }
   drawFx(now);
-  if (order) { const k = (performance.now() - order.t) / 450; if (k >= 1) order = null; else { cx.strokeStyle = `rgba(90,255,90,${1 - k})`; cx.lineWidth = 2; cx.beginPath(); cx.ellipse(order.x, order.y, 22 * (1 - k * 0.6), 11 * (1 - k * 0.6), 0, 0, 7); cx.stroke(); cx.lineWidth = 1; } } // 명령 내린 자리
+  if (order) { const k = (performance.now() - order.t) / (order.fix ? 800 : 450); if (k >= 1) order = null; else { cx.strokeStyle = order.fix ? `rgba(255,220,70,${1 - k})` : `rgba(90,255,90,${1 - k})`; cx.lineWidth = order.fix ? 4 : 2; cx.beginPath(); const r = order.fix ? 60 : 22; cx.ellipse(order.x, order.y, r * (1 - k * 0.6), r * 0.5 * (1 - k * 0.6), 0, 0, 7); cx.stroke(); cx.lineWidth = 1; } } // 명령 내린 자리(수리는 대상 위 노란 큰 고리)
+  // 수리 상태(12-10 사용자: 수리 명령이 들어갔는지 알기 힘듦): 가는 동안 점선, 대상 위에 「수리 중」 · 「맞는 중 — 수리 멈춤」
+  { const shown = new Set();
+    for (const w of G.workers) { if (piOf(w) !== ME || !w.fix) continue; const p = fixPos(w.fix); if (!p) continue; const going = w.tx != null;
+      if (going) { cx.strokeStyle = 'rgba(255,220,70,.8)'; cx.lineWidth = 2; cx.setLineDash([7, 6]); cx.beginPath(); cx.moveTo(w.x, w.y); cx.lineTo(p.x, p.y); cx.stroke(); cx.setLineDash([]); cx.lineWidth = 1; }
+      const key = w.fix.k + (w.fix.id || ''), prev = shown.has(key); if (prev && going) continue; shown.add(key);
+      const txt = going ? '수리하러 가는 중' : w.wait ? '맞는 중 — 수리 멈춤' : '수리 중', col = going ? '#ffe36a' : w.wait ? '#ff6a5a' : '#7dff8a';
+      cx.font = 'bold 13px sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 3; cx.strokeStyle = 'rgba(0,0,0,.8)'; cx.strokeText(txt, p.x, p.y - p.top); cx.fillStyle = col; cx.fillText(txt, p.x, p.y - p.top); cx.textAlign = 'left'; cx.lineWidth = 1; } }
   // 짓기 자리 미리 보기
   if (placing && mouse.in && mouse.y >= 0 && mouse.y <= VH) {
     const p = snap(toWorld(mouse)), ok = !placeOk(G, ME, placing, p.x, p.y);
@@ -562,9 +592,9 @@ function bldArt(b, s, x, y) {
 }
 // 도시: 성벽(톱니) + 가운데 큰 성
 function cityArt(s, p) {
-  const im = spr('b_city_' + s.era, s.i); // 시대마다 도시 그림(12-10)
-  if (im) { drawSpr(im, p.x, p.y + 95, 290, !!s.i); return; }
-  const team = SIDE_COL[s.i], wall = '#a8a090';
+  const im = spr('b_city_' + s.era, s.team); // 시대마다 도시 그림(12-10)
+  if (im) { drawSpr(im, p.x, p.y + 95, 290, !!s.team); return; }
+  const team = SIDE_COL[s.team], wall = '#a8a090';
   cx.fillStyle = wall; cx.fillRect(p.x - 80, p.y - 70, 160, 140); cx.strokeStyle = '#555'; cx.strokeRect(p.x - 80, p.y - 70, 160, 140);
   cx.fillStyle = '#8a8070'; for (let i = 0; i < 9; i++) cx.fillRect(p.x - 80 + i * 19, p.y - 80, 10, 10);
   for (const [dx, dy] of [[-80, -70], [80, -70], [-80, 70], [80, 70]]) { cx.fillStyle = wall; cx.beginPath(); cx.arc(p.x + dx, p.y + dy, 16, 0, 7); cx.fill(); cx.strokeStyle = '#555'; cx.stroke(); }
@@ -573,7 +603,7 @@ function cityArt(s, p) {
 }
 // 유닛이 지금 받는 버프(다 지은 랜드마크 · 둘레 효과) — 이름과 함께
 function buffsOf(u) {
-  const s = G.sides[u.side], d = U[u.type], p = unitWorld(u), out = [], pc = m => Math.round((m - 1) * 100);
+  const s = G.sides[piOf(u)], d = U[u.type], p = unitWorld(u), out = [], pc = m => Math.round((m - 1) * 100);
   for (const b of s.bld) {
     if (!b.done || b.cat !== 'landmark') continue;
     const c = BUILD[b.kind], x = c.fx, at = { x: b.wx + BS / 2, y: b.wy + BS / 2 }, nm = c.name || b.kind;
@@ -612,7 +642,7 @@ function tyTip(s) {
   let h = `<b>${kind === 'atk' ? '공격 타입' : '방어 타입'}: ${KO[key]}</b><br>${TY_DESC[key] || ''}<br><br>${kind === 'atk' ? '상대 방어 타입별 피해' : '받는 공격 타입별 피해'}<br>${rows}`;
   if (u && kind === 'atk') {
     const vs = u.vs ? Object.entries(u.vs).map(([k, m]) => `${{ cav: '기병', air: '공중', ship: '배', ranged: '원거리' }[k] || k} ×${m}`).join(' · ') : '';
-    h += `<br><br>공격 <b>${u.dmg}</b> · 사거리 <b>${u.rng}</b> · ${u.cd}초마다${u.aoe ? ` · 범위 ${u.aoe}` : ''}<br>공중 공격: <b>${canHitAir(u) ? '가능' : '불가'}</b>${vs ? `<br>특효: <b>${vs}</b>` : ''}`;
+    h += `<br><br>공격 <b>${u.dmg}</b> · 사거리 <b>${u.rng}</b> · ${u.cd}초마다${u.aoe ? ` · 범위 ${u.aoe}${u.aoeLen ? `(길게 ${u.aoeLen * 2})` : ''}` : ''}<br>공중 공격: <b>${canHitAir(u) ? '가능' : '불가'}</b>${vs ? `<br>특효: <b>${vs}</b>` : ''}`;
   }
   if (u && kind === 'arm') h += `<br><br>방어 <b>${u.av}</b> = 받는 피해 <b>-${Math.round(0.06 * u.av / (1 + 0.06 * u.av) * 100)}%</b>`;
   return h;
@@ -684,7 +714,7 @@ function watchAlerts(now) {
     if (upped) notify('업그레이드 완료: ' + (b.type || BUILD[b.kind].name));
   }
   for (const id of bldState.keys()) if (!live.has(id)) { bldState.delete(id); glow.delete(id); sfx('crumble', 0.8, 400); } // 내 건물이 부서짐
-  const mine = [...G.towers.filter(t => t.side === ME).map(t => [t.id, t.hp, towerPos(t)]), ...G.sides[ME].bld.filter(b => b.done).map(b => [b.id, b.hp, { x: b.wx + BS / 2, y: b.wy + BS / 2 }]), ['base', G.sides[ME].baseHp, BASE_POS[ME]]];
+  const mine = [...G.towers.filter(t => piOf(t) === ME).map(t => [t.id, t.hp, towerPos(t)]), ...G.sides[ME].bld.filter(b => b.done).map(b => [b.id, b.hp, { x: b.wx + BS / 2, y: b.wy + BS / 2 }]), ['base', G.sides[ME].baseHp, cityPos(G.sides[ME])]];
   for (const [id, hp, p] of mine) {
     const prev = hpWatch.get(id); hpWatch.set(id, hp);
     if (prev === undefined || hp >= prev - 0.5 || pings.some(q => q.id === id)) continue;
@@ -698,13 +728,13 @@ function watchAlerts(now) {
 let treeTab = '검 · 창';
 function showTree(tab) { if (tab) treeTab = tab; $('armtab').innerHTML = unitTree(); $('armtab').style.display = 'flex'; }
 function unitTree() {
-  const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', air: '공중', shipA: '돌격함', shipB: '포격함', shipC: '특수함' };
+  const s = G.sides[ME], mine = new Set(s.bld.filter(b => b.type).map(b => b.type)), LN = { sword: '검', spear: '창', bow: '활', cav: '기병', barb: '절약형', siege: '공성', air: '공중', shipA: '돌격함', shipB: '포격함', shipC: '특수함', shipAir: '모함(공중)' };
   const cell = (ln, t) => Object.entries(U).filter(([, d]) => d.line === ln && d.tier === t).map(([n, d]) => {
     const lock = unitLock(s, n), has = mine.has(n);
     return `<div style="margin:2px 0;padding:2px 4px;border:1px solid ${has ? '#ffd34a' : '#333'};background:#161b26"><b style="color:${has ? '#ffd34a' : lock ? '#777' : '#eee'}">${n}</b>${d.air ? ' ✈' : ''} <small style="color:#8ab">${KO[d.atk]}/${KO[d.arm]}</small>` +
       (d.req ? `<br><small style="color:${d.req.every(r => s.techs.includes(r)) ? '#7a7' : '#c77'}">[${d.req.join(' · ')}]</small>` : '') + (d.next ? `<br><small style="color:#999">→ ${d.next.join(' · ')}</small>` : '') + '</div>';
   }).join('');
-  const T = [0, 1, 2, 3, 4, 5, 6, 7, 8], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 공중': ['siege', 'air'], '배': ['shipA', 'shipB', 'shipC'] };
+  const T = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], TABS = { '검 · 창': ['sword', 'spear'], '활': ['bow'], '기병 · 절약형': ['cav', 'barb'], '공성 · 공중': ['siege', 'air', 'shipAir'], '배': ['shipA', 'shipB', 'shipC'] };
   const tabs = Object.keys(TABS).map(k => `<span onclick="event.stopPropagation();showTree('${k}')" style="cursor:pointer;margin-right:6px;padding:3px 12px;border:1px solid #8c7a45;border-radius:3px;font-size:13px;color:${k === treeTab ? '#10141c' : '#e8d9a8'};background:${k === treeTab ? '#e8d9a8' : '#1c2438'}">${k}</span>`).join('');
   return `<div style="background:#10141c;border:2px solid #8c7a45;padding:10px 12px;font-size:11px;width:1270px;max-height:710px;overflow:auto;box-sizing:border-box"><b style="font-size:16px;color:#e8d9a8">유닛 나무</b> &nbsp;${tabs} <small>금색 = 지금 내 건물이 뽑는 유닛 · 회색 = 아직 못 올림 · [ ] 필요 기술(빨강 = 아직 없음) · → 다음 갈래 · ✈ 공중 · 누르면 닫힘</small>
     <table style="border-collapse:collapse;margin-top:6px;width:100%;table-layout:fixed"><tr><th style="width:46px"></th>${T.map(t => `<th style="color:#e8d9a8">${t}단계 <small>(${ERAS[TIER_ERA[t]]})</small></th>`).join('')}</tr>
@@ -718,28 +748,31 @@ function hpBar(x, y, w, r, h = 3) {
 }
 
 // ── 미니맵 (누르면 그곳으로) ──
-const MS = Math.min(230 / W, 156 / H); // 미니맵 배율(지도 비율 그대로)
+const MS = Math.min(230 / W, 156 / H), MOX = (230 - W * MS) / 2, MOY = (156 - H * MS) / 2; // 미니맵 배율(지도 비율 그대로) · 가운데 맞춤(12-10 사용자: 오른쪽에 빈 띠가 땅처럼 보였음)
 let fogT = 0, miniT = 0; const fogCam = { x: -1, y: -1 };
 function drawMini() {
   if (performance.now() - miniT < 150) return; miniT = performance.now(); // 미니맵은 0.15초마다
-  mx.fillStyle = '#1e3318'; mx.fillRect(0, 0, 230, 156);
-  mx.fillStyle = '#10294d'; mx.fillRect(0, 0, 230, COAST * MS);
+  mx.fillStyle = '#000'; mx.fillRect(0, 0, 230, 156); mx.save(); mx.translate(MOX, MOY);
+  mx.fillStyle = '#1e3318'; mx.fillRect(0, 0, W * MS, H * MS);
+  mx.fillStyle = '#10294d'; mx.fillRect(0, 0, W * MS, COAST * MS);
+  for (const n of INLET) { mx.fillStyle = '#2b7a86'; mx.fillRect(n.x0 * MS, n.y0 * MS, (n.x1 - n.x0) * MS, (n.y1 - n.y0) * MS); }
+  for (const i of ISLE) { mx.fillStyle = '#3d6a2a'; mx.fillRect(i.x0 * MS, i.y0 * MS, (i.x1 - i.x0) * MS, (i.y1 - i.y0) * MS); }
   for (const r of SHALLOW) { mx.fillStyle = '#2b7a86'; mx.fillRect(r.x0 * MS, r.y0 * MS, (r.x1 - r.x0) * MS, (r.y1 - r.y0) * MS); }
   mx.fillStyle = '#1d4f7a'; mx.fillRect((W / 2 - RIVER) * MS, COAST * MS, RIVER * 2 * MS, (H - COAST) * MS);
   for (const [x0, y0, x1, y1] of REGIONS) { mx.fillStyle = '#8a7350'; mx.fillRect(x0 * MS, y0 * MS, (x1 - x0) * MS, (y1 - y0) * MS); mx.fillStyle = '#3a3a30'; mx.fillRect(x0 * MS + 2, y0 * MS + 2, (x1 - x0) * MS - 4, (y1 - y0) * MS - 4); }
   for (const l of [1, 2]) { mx.fillStyle = '#7a6545'; mx.fillRect(LX0 * MS, (LY[l] - 30) * MS, (LX1 - LX0) * MS, 60 * MS); }
   for (const b of G.beacons) { mx.fillStyle = b.owner < 0 ? '#aaa' : SIDE_COL[b.owner]; mx.fillRect((LX0 + b.x * PX) * MS - 2, LY[b.lane] * MS - 2, 4, 4); }
   for (const s of G.sides) {
-    if (s.i === ME || seen.has('base')) { mx.fillStyle = SIDE_COL[s.i]; mx.fillRect(BASE_POS[s.i].x * MS - 5, BASE_POS[s.i].y * MS - 5, 10, 10); }
-    for (const b of s.bld) if (s.i === ME || seen.has(b.id)) { mx.fillStyle = SIDE_COL[s.i]; mx.fillRect(b.wx * MS, b.wy * MS, 4, 4); }
+    if (s.team !== AI || seen.has('base' + s.i)) { const c = cityPos(s); mx.fillStyle = s.out ? '#666' : SIDE_COL[s.team]; mx.fillRect(c.x * MS - 5, c.y * MS - 5, 10, 10); if (s.i === ME) { mx.strokeStyle = '#fff'; mx.strokeRect(c.x * MS - 6, c.y * MS - 6, 12, 12); } }
+    for (const b of s.bld) if (s.team !== AI || seen.has(b.id)) { mx.fillStyle = SIDE_COL[s.team]; mx.fillRect(b.wx * MS, b.wy * MS, 4, 4); }
   }
   for (const u of G.units) { const p = unitWorld(u); if (u.side === ME || visible(p.x, p.y)) { mx.fillStyle = u.side ? '#f66' : '#6cf'; mx.fillRect(p.x * MS - 1, p.y * MS - 1, 2, 2); } }
-  for (const w of G.workers) if (w.side === ME) { mx.fillStyle = '#ff0'; mx.fillRect(w.x * MS - 1, w.y * MS - 1, 2, 2); }
+  for (const w of G.workers) if (piOf(w) === ME) { mx.fillStyle = '#ff0'; mx.fillRect(w.x * MS - 1, w.y * MS - 1, 2, 2); }
   for (const p of pings) if (Math.floor((performance.now() - p.t) / 250) % 2 === 0) { mx.strokeStyle = '#ff3030'; mx.lineWidth = 2; mx.beginPath(); mx.arc(p.x * MS, p.y * MS, 7, 0, 7); mx.stroke(); mx.lineWidth = 1; }
-  mx.strokeStyle = '#fff'; mx.strokeRect(cam.x * MS, cam.y * MS, VW * MS, VH * MS);
+  mx.strokeStyle = '#fff'; mx.strokeRect(cam.x * MS, cam.y * MS, VW * MS, VH * MS); mx.restore();
 }
 let miniDown = false;
-const miniGo = e => { const r = mini.getBoundingClientRect(); cam.x = (e.clientX - r.left) / r.width * 230 / MS - VW / 2; cam.y = (e.clientY - r.top) / r.height * 156 / MS - VH / 2; };
+const miniGo = e => { const r = mini.getBoundingClientRect(); cam.x = ((e.clientX - r.left) / r.width * 230 - MOX) / MS - VW / 2; cam.y = ((e.clientY - r.top) / r.height * 156 - MOY) / MS - VH / 2; };
 mini.addEventListener('mousedown', e => { miniDown = true; miniGo(e); });
 addEventListener('mousemove', e => { if (miniDown) miniGo(e); });
 addEventListener('mouseup', () => { miniDown = false; });
@@ -748,22 +781,24 @@ addEventListener('mouseup', () => { miniDown = false; });
 function renderTop() {
   const s = G.sides[ME];
   set('topbar', `<span class="mb" data-a="new">메뉴</span>${(n => `<span class="mb" data-a="idle" title="F8 · Tab" style="${n ? 'color:#ffe36a;border-color:#ffd34a' : 'opacity:.45'}">쉬는 일꾼 ${n}</span>`)(idleWorkers().length)}<span class="mb" data-a="speed">속도 ×${speed}</span>
-    <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="mb" data-a="snd">소리 ${VOL.m ? '전부' : VOL.s ? '효과음' : '끔'}</span><span class="mb" data-a="q" title="누르면 화질을 낮춰 빨라집니다 · 계산 = 전투 계산, 그리기 = 화면 그리기(한 장면 ms)">${fpsShown}fps (계산 ${simShown.toFixed(1)} · 그리기 ${drawShown.toFixed(1)}ms) · 화질 ${RESCAP === 2 ? "상" : RESCAP === 1.5 ? "중" : "하"}</span><span class="grow"></span>
+    <span class="mb" data-a="pause">${paused ? '계속' : '멈춤'}</span><span class="mb" data-a="arm">상성표</span><span class="mb" data-a="tree">유닛 나무</span><span class="mb" data-a="save">저장</span><span class="mb" data-a="load">불러오기</span><span class="mb" data-a="snd">소리 ${VOL.m ? '전부' : VOL.s ? '효과음' : '끔'}</span><span class="mb" data-a="q" title="누르면 화질을 낮춰 빨라집니다">화질 ${RESCAP === 2 ? "상" : RESCAP === 1.5 ? "중" : "하"}</span><span class="grow"></span>
     <div class="res"><span><i>금</i>${s.gold}</span><span><i>식량</i>${s.food}</span><span style="color:${popUsed(G, s) > popCap(s) ? '#ff4a3a' : 'inherit'}"><i>인구</i>${popUsed(G, s)}/${popCap(s)}</span></div>
     <span class="up">유지비 없음</span>`);
   const left = Math.max(0, Math.ceil(G.turnLen - G.t));
   set('timebox', `<span>Time</span><span style="color:${left <= 5 ? '#ff4a3a' : '#ffcc00'}">00:00:${String(left).padStart(2, '0')}</span>`);
 }
 function renderBoard() {
-  const row = (s, nm) => `<tr><td style="color:${SIDE_COL[s.i]}">${nm}</td><td>${s.gold}</td><td>${s.food}</td><td>${s.last ? s.last.gi : 0}</td><td>${s.total}</td><td>${ERAS[s.era]} ${s.techs.length}</td></tr>`;
+  const give = s => s.team === ME && s.i !== ME && !G.over ? ` <span class="give" data-give="${s.i}" title="이 플레이어에게 금 300 지원">+300</span>` : '';
+  const row = (s, nm) => `<tr style="${s.out ? 'opacity:.45' : ''}"><td style="color:${SIDE_COL[s.team]}">${nm}${give(s)}</td><td>${s.gold}</td><td>${s.food}</td><td>${s.last ? s.last.gi : 0}</td><td>${s.total}</td><td>${ERAS[s.era]} ${s.techs.length}</td></tr>`;
   const own = [0, 0, 0]; for (const b of G.beacons) if (b.owner === ME) own[b.lane]++;
   const sec = Math.floor((G.turn - 1) * G.turnLen + G.t), hms = `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   set('board', `<div class="ttl">문명대전 시험판 – 서쪽 왕국</div><table>
     <tr><th>플레이어 이름</th><th>금</th><th>식량</th><th>최근수입</th><th>수입총계</th><th>테크</th></tr>
-    ${row(G.sides[0], '나')}${row(G.sides[1], '컴퓨터')}
+    ${G.sides.length > 2 ? [0, 2, 4, 1, 3, 5].map(i => row(G.sides[i], i === ME ? `나(${SEAT_NAME[G.sides[i].seat]})` : `${pname(G, i)}${G.sides[i].out ? ' ✕' : ''}`)).join('') : row(G.sides[0], '나') + row(G.sides[1], '컴퓨터')}
     <tr class="ex"><td>점령지</td><td colspan="5">해상 ${own[0]} · 중앙 ${own[1]} · 하단 ${own[2]}</td></tr>
     <tr class="ex"><td>총 진행 시간</td><td colspan="2">${hms}</td><td colspan="2">현재 턴</td><td>${G.turn}</td></tr></table>`);
 }
+$('board').addEventListener('click', e => { const el = e.target.closest('[data-give]'); if (!el) return; const err = giveGold(G, ME, +el.dataset.give, 300); if (err) notify(err, true); else sfx('coin', 0.6); }); // 같은 편에게 금 300
 function renderMsgs() {
   const now = performance.now();
   set('msgs', msgs.filter(m => now - m.t < 8000).map(m => `<div class="${m.err ? 'err' : ''}" style="opacity:${now - m.t > 6500 ? 0.3 : 1}">${m.text}</div>`).join(''));
@@ -772,7 +807,7 @@ function set(id, html) { const e = $(id); if (e._h !== html) { e.innerHTML = htm
 
 // ── 콘솔: 선택한 것의 정보 + 명령 카드 ──
 const costTxt = c => `${c.g ? `금 ${c.g}` : ''}${c.f ? ` 식 ${c.f}` : ''}${c.pop ? ` 인 ${c.pop}` : ''}`;
-const unitTip = n => { const d = U[n]; return `공격 ${KO[d.atk]} · 방어 ${KO[d.arm]}<br>체력 ${d.hp} · 공격력 ${d.dmg} · 사거리 ${d.rng}<br>턴마다 ${d.n}기${d.cheap ? '<br>절약형: 약한 대신 올리는 값 25% 할인' : ''}${d.land ? `<br>상륙하면 ${d.land}` : ''}`; };
+const unitTip = n => { const d = U[n]; return `공격 ${KO[d.atk]} · 방어 ${KO[d.arm]}<br>체력 ${d.hp} · 공격력 ${d.dmg} · 사거리 ${d.rng}<br>턴마다 ${d.n}기${d.style ? `<br>성격: <b>${d.style}</b>` : ''}${d.aoe ? `<br>범위 ${d.aoe}${d.aoeLen ? `(길게 ${d.aoeLen * 2})` : ''}` : ''}${d.cheap ? '<br>절약형: 약한 대신 올리는 값 25% 할인' : ''}${d.land ? `<br>상륙하면 ${d.land}` : ''}${d.airOnly ? '<br><b>공중만 공격</b>(땅 · 타워 · 건물은 못 때림)' : ''}${d.aoeAir ? '<br>범위 공격이 공중에도 들어감' : ''}${d.carrier ? `<br>모함: 턴마다 <b>${d.carrier}</b> 1기가 함께 나옴` : ''}`; };
 const myWorkers = () => sel && sel.k === 'workers' ? sel.ids.map(id => G.workers.find(w => w.id === id)).filter(Boolean) : [];
 
 function commands() {
@@ -790,7 +825,7 @@ function commands() {
       const one = c.cap && s.bld.find(b => BUILD[b.kind].cap); // 이자 건물은 하나만 — 있으면 단추를 끔
       const label = taken || one ? `✖ ${c.name}` : building ? `⌛ ${c.name}` : need.length ? `🔒 ${c.name}` : c.name;
       cmds.push({ icon: c.cat === 'prod' ? 'b_' + U[k].line + '_' + U[k].era : c.cat === 'landmark' ? 'm_' + k : 'b_' + k, label, sub: costTxt({ ...c, ...cost }), ok: !taken && !one && !building && !need.length && s.gold >= cost.g && s.food >= cost.f, act: () => { placing = k; return null; },
-        tip: `<b>${c.name}</b>${c.kind ? ` <small>(${c.kind})</small>` : ''}<br>${c.desc}${taken ? `<br><br><b>이미 ${SIDE_NAME[G.marks[k]]}이 지음</b>` : ''}${one ? `<br><br><b>이자 건물은 하나만 — 이미 ${BUILD[one.kind].name}이 있음(그 건물에서 바꿔 올리기)</b>` : ''}${need.length ? `<br><br><b>기술 필요: ${need.join(' · ')}</b>` : ''}${c.cat === 'prod' ? `<br><br>${unitTip(k)}` : ''}<br><br>` +
+        tip: `<b>${c.name}</b>${c.kind ? ` <small>(${c.kind})</small>` : ''}<br>${c.desc}${taken ? `<br><br><b>이미 ${pname(G, G.marks[k])}이 지음</b>` : ''}${one ? `<br><br><b>이자 건물은 하나만 — 이미 ${BUILD[one.kind].name}이 있음(그 건물에서 바꿔 올리기)</b>` : ''}${need.length ? `<br><br><b>기술 필요: ${need.join(' · ')}</b>` : ''}${c.cat === 'prod' ? `<br><br>${unitTip(k)}` : ''}<br><br>` +
           (c.cat === 'landmark' ? `판 전체에 하나뿐 · 짓는 데 ${c.time}초. 상대가 먼저 완성하면 짓던 것은 자원을 돌려받고 취소됩니다` : '자리를 누르면 일꾼이 가서 짓습니다. 다른 일꾼을 오른쪽 클릭으로 붙이면 빨라지지만, 돕는 동안 금이 조금씩 더 나갑니다') });
     }
   } else if (sel.k === 'base' && sel.side === ME) {
@@ -822,14 +857,15 @@ function commands() {
         tip: `<b>유닛을 보낼 길</b><br>지금 ${LANES[b.lane]} 길로 보냅니다. 누르면 ${LANES[b.lane === 1 ? 2 : 1]} 길로 바꿉니다(다음 턴에 나오는 유닛부터)` };
       cmds[11] = ons.length
         ? { label: `끄기${ons.length > 1 ? ` ×${ons.length}` : ''}`, sub: `+금 ${r}`, ok: true, red: true, act: () => applyAll(ons, x => toggle(G, ME, x.id)), tip: `<b>건물 끄기</b><br>지은 값의 ${Math.round(s.fx.refund * 100)}%(${r})를 돌려받습니다. 유닛이 더 나오지 않습니다` }
+        : !offs.length ? undefined // 올리는 중인 건물만 고른 경우(끄기 · 켜기 없음 — 전에는 여기서 오류가 나 명령 칸이 안 바뀌었음)
         : { label: `켜기${xN}`, sub: `금 ${rc}`, ok: s.gold >= reactivateCost(s, offs[0]), act: () => applyAll(offs, x => toggle(G, ME, x.id)), tip: `<b>건물 켜기</b><br>${rc}을 다시 냅니다${offs.length > 1 ? ' — 금이 모자라면 되는 만큼만' : ''}` };
     }
     const resEra = b.cat === 'lib' ? BUILD[b.kind].libEra : BUILD[b.kind].fx?.research; // 연구 건물 · 연구 랜드마크
     if (resEra != null && b.done) for (const [k, t] of Object.entries(TECH)) { // 누르면 이 건물 줄에 예약(최대 5)
       if (s.techs.includes(k) || t.era !== resEra) continue;
       const err = canResearch(G, ME, k, b.id), queued = researching(s, k);
-      const opens = [...Object.values(BUILD).filter(c => (c.req || []).includes(k)).map(c => c.name), ...Object.keys(U).filter(n => (U[n].req || []).includes(k))];
-      cmds.push({ label: queued ? `⌛ ${k}` : k, sub: `금 ${t.g} · ${t.turns}턴`, ok: !err, act: () => research(G, ME, k, b.id),
+      const opens = [...(TOWER_TECH.includes(k) ? ['길 타워 한 단계 강화'] : []), ...Object.values(BUILD).filter(c => (c.req || []).includes(k)).map(c => c.name), ...Object.keys(U).filter(n => (U[n].req || []).includes(k))];
+      cmds.push({ label: queued ? `⌛ ${k}` : k, sub: `금 ${techCost(s, k)} · ${t.turns}턴`, ok: !err, act: () => research(G, ME, k, b.id),
         tip: `<b>${k} 연구</b> <small>(${t.turns * G.turnLen}초)</small>${t.req.length ? `<br>먼저 익힐 기술: ${t.req.join(' · ')}` : ''}${opens.length ? `<br>여는 것: ${opens.join(' · ')}` : ''}<br>이 건물 예약 ${load(b)}/${RQ_MAX}${err ? `<br><br>${err}` : ''}` });
     }
     if (BUILD[b.kind].into && b.done) { // 이자 건물 바꿔 올리기: 금고 → 은행 → 증권거래소(플레이어마다 하나)
@@ -843,6 +879,10 @@ function commands() {
       cmds.push({ label: `업그레이드 ${lv}→${lv + 1}${xN}`, sub: costTxt({ ...c, ...cost }), ok: !err && s.gold >= cost.g && s.food >= cost.f && (!c.pop || popCap(s) - popUsed(G, s) >= c.pop), act: () => applyAll(list, x => levelUp(G, ME, x.id)),
         tip: `<b>${c.name} 업그레이드</b><br>한 단계 = ${c.name} 하나를 더 지은 것과 같은 효과 · 값 · 인구(자리만 아낌)<br>${c.desc}${err ? `<br><br>${err}` : ''}` });
     }
+    { const ups = list.filter(x => x.up); // 올리는 중인 것 취소(12-10 사용자)
+      if (ups.length) { const back = ups.reduce((a, x) => a + (x.up.cost ? x.up.cost.g : 0), 0), what = b.up ? (b.up.to || (b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name)) : '';
+        cmds[9] = { label: `올리기 취소${ups.length > 1 ? ` ×${ups.length}` : ''}`, sub: `+금 ${back}`, ok: true, red: true, act: () => applyAll(ups, x => cancelUp(G, ME, x.id)),
+          tip: `<b>올리기 취소</b>${what ? `<br>${what}(으)로 올리던 것을 그만둡니다` : ''}<br>낸 값(금 ${back})을 그대로 돌려받습니다` }; } }
     if (BUILD[b.kind].trade && b.done) {
       const t = ECON.trade, nm = BUILD[b.kind].name;
       if (BUILD[b.kind].trade === 'food') cmds.push({ label: '금→식량', sub: `${t.gold}→${t.food}`, ok: s.gold >= t.gold, act: () => trade(G, ME, 'food'), tip: `<b>${nm} 거래</b><br>금 ${t.gold}으로 식량 ${t.food}` });
@@ -852,6 +892,8 @@ function commands() {
   return cmds;
 }
 // 고른 건물들(더블클릭하면 같은 건물이 모두 골라짐)
+// 연구 줄의 한 칸(누르면 취소 — 워크3 처럼, 12-10 사용자)
+const qx = k => `<span data-cq="${k}" title="눌러서 취소(금 ${techCost(G.sides[ME], k)} 돌려받음)" style="display:inline-block;border:1px solid #8c7a45;border-radius:3px;padding:0 5px;margin-right:3px;cursor:pointer;background:#2a2412"><b>${k}</b> <span style="color:#ff7a6a">✕</span></span>`;
 const selBlds = () => { const s = G.sides[sel.side]; return (sel.ids || [sel.id]).map(id => s.bld.find(b => b.id === id)).filter(Boolean); };
 // 여러 건물에 차례로 명령: 돈이 모자라면 되는 만큼만 하고 몇 채 됐는지 알린다
 function applyAll(list, fn) {
@@ -891,37 +933,37 @@ function infoHtml() {
   }
   if (sel.k === 'base') {
     const s = G.sides[sel.side];
-    return box('本', SIDE_COL[sel.side], `${ERAS[s.era]}도시${sel.side === ME ? '' : ' (컴퓨터)'}`,
+    return box('本', SIDE_COL[s.team], `${s.out ? '무너진 ' : ERAS[s.era]}도시${sel.side === ME ? '' : G.sides.length > 2 ? ` (${pname(G, sel.side)}${s.team === ME ? ' · 같은 편' : ''})` : ' (컴퓨터)'}`,
       sel.side === ME ? [tyBox('arm', 'fort'), '일꾼 · 발명가를 뽑고 시대를 올립니다', s.eraUp ? `${ERAS[s.era + 1]} 시대로 가는 중 · ${Math.ceil(s.eraUp.left)}초 남음` : ''] : [], `${Math.max(0, Math.round(s.baseHp))} / ${s.baseMax}`, sideSpr('b_city_' + s.era, sel.side));
   }
   if (sel.k === 'bld') {
     const list = selBlds(), b = list[0];
     if (!b) return box('?', '#222', '사라진 건물', []);
-    const c = BUILD[b.kind], who = sel.side === ME ? '' : ' (컴퓨터)', hpTxt = `${Math.round(b.hp)} / ${b.max}`, bi = sideSpr(bldSprite(b), sel.side);
-    if (list.length > 1) return box((b.type || c.name)[0], SIDE_COL[sel.side], `${b.type ? `${b.type} — ` : ''}${c.name} ×${list.length}`,
+    const c = BUILD[b.kind], st = G.sides[sel.side].team, who = sel.side === ME ? '' : G.sides.length > 2 ? ` (${pname(G, sel.side)})` : ' (컴퓨터)', hpTxt = `${Math.round(b.hp)} / ${b.max}`, bi = sideSpr(bldSprite(b), st);
+    if (list.length > 1) return box((b.type || c.name)[0], SIDE_COL[st], `${b.type ? `${b.type} — ` : ''}${c.name} ×${list.length}`,
       [`같은 건물 ${list.length}채를 함께 골랐습니다(더블클릭)`, b.type ? `켜짐 ${list.filter(x => x.on).length} · 꺼짐 ${list.filter(x => !x.on).length}` : '', '명령은 차례로 — 금이 모자라면 되는 만큼만'], undefined, bi);
     if (!b.done) return box(c.name[0], '#555', `${c.name}${who}`, [`짓는 중 ${Math.floor(b.prog * 100)}%`, `일꾼 ${b.auto ? '-' : b.crew.length}명`], undefined, bi);
     if (resEraOf(b) != null) { // 연구 건물 · 연구 랜드마크(대도서관 등): 진행률 · 예약 줄
       const s = G.sides[sel.side], r = b.cur;
       const bar = r ? `<span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - r.left / r.total) * 160)}px;background:#ffcc00"></span></span>` : '';
-      return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}`, sel.side === ME
-        ? [b.cat === 'landmark' ? `랜드마크 · ${c.kind} — ${c.desc}` : '', r ? `연구 중: <b>${r.key}</b> ${bar} ${Math.round((1 - r.left / r.total) * 100)}% · ${Math.ceil(r.left)}초 남음` : '연구 중인 기술 없음',
-          `예약: ${(b.rq || []).join(' → ') || '없음'} (${load(b)}/${RQ_MAX})`, `익힌 ${ERAS[resEraOf(b)]} 기술: ${s.techs.filter(t => TECH[t].era === resEraOf(b)).join(' · ') || '없음'}`]
+      return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[st], `${c.name}${who}`, sel.side === ME
+        ? [b.cat === 'landmark' ? `랜드마크 · ${c.kind} — ${c.desc}` : '', r ? `연구 중: ${qx(r.key)} ${bar} ${Math.round((1 - r.left / r.total) * 100)}% · ${Math.ceil(r.left)}초 남음` : '연구 중인 기술 없음',
+          `예약: ${(b.rq || []).map(qx).join(' ') || '없음'} (${load(b)}/${RQ_MAX + s.fx.rqAdd}) <small style="color:#999">누르면 취소 · 값 돌려받음</small>`, `익힌 ${ERAS[resEraOf(b)]} 기술: ${s.techs.filter(t => TECH[t].era === resEraOf(b)).join(' · ') || '없음'}`]
         : [c.desc], hpTxt, bi);
     }
-    if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[sel.side], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), b.up ? `<b>${b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name}</b>(으)로 올리는 중 · ${Math.ceil(b.up.left)}초 남음` : '', c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
+    if (b.cat !== 'prod') return box(c.name[0], b.cat === 'landmark' ? '#b8902a' : SIDE_COL[st], `${c.name}${who}${c.lv ? ` · ${b.lv || 1}단계` : ''}`, [tyBox('arm', 'fort'), b.up ? `<b>${b.up.lv ? b.up.lv + '단계' : BUILD[b.up.into].name}</b>(으)로 올리는 중 · ${Math.ceil(b.up.left)}초 남음` : '', c.kind ? `랜드마크 · ${c.kind}` : '', c.desc, c.lv ? `${b.lv || 1}단계 = 이 건물 ${b.lv || 1}채와 같음` : ''], hpTxt, bi);
     const d = U[b.type], up = b.up && `<b>${b.up.to}</b>(으)로 올리는 중 <span style="display:inline-block;width:160px;height:8px;background:#222;vertical-align:middle"><span style="display:block;height:8px;width:${Math.round((1 - b.up.left / b.up.total) * 160)}px;background:#ffcc00"></span></span> ${Math.ceil(b.up.left)}초 남음`;
-    return box(b.type[0], b.on ? SIDE_COL[sel.side] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
+    return box(b.type[0], b.on ? SIDE_COL[st] : '#444', `${b.type} — ${c.name}${who}`, [up || '', `${b.type}: ${tyBox('atk', d.atk, d.dmg, b.type)}${tyBox('arm', d.arm, d.av, b.type)} · 건물: ${tyBox('arm', 'fort')}`, `턴마다 <b>${d.n}기</b> · ${LANES[b.lane]} 길로${d.cheap ? ' · 절약형' : ''}`, b.on ? '켜짐' : '꺼짐 — 유닛이 나오지 않음'], hpTxt, bi);
   }
   if (sel.k === 'unit') {
     const u = G.units.find(u => u.id === sel.id); if (!u) { sel = null; return infoHtml(); }
     const d = U[u.type], bf = buffsOf(u);
     return box(u.type[0], SIDE_COL[u.side], u.type, [`${tyBox('atk', d.atk, d.dmg, u.type)}${tyBox('arm', d.arm, d.av, u.type)} 사거리 <b>${d.rng}</b> · 이동 <b>${d.spd}</b>`, '<small style="color:#888">타입에 마우스를 대면 상성이 나옵니다</small>',
-      u.side === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`, sideSpr('u_' + u.type, u.side));
+      piOf(u) === ME ? `버프: ${bf.length ? bf.map(x => `<b style="color:#7fffd0">${x}</b>`).join(' · ') : '없음'}` : ''], `${Math.round(u.hp)} / ${d.hp}`, sideSpr('u_' + u.type, u.side));
   }
   if (sel.k === 'tower') {
     const t = G.towers.find(t => t.id === sel.id); if (!t) { sel = null; return infoHtml(); }
-    const nm = t.wall ? '성벽 타워' : t.built ? '망루' : t.lane === 0 ? '포탑' : TOWER_ERA[G.sides[t.side].era].name;
+    const nm = t.wall ? '성벽 타워' : t.built ? '망루' : t.lane === 0 ? '포탑' : TOWER_LV[G.sides[piOf(t)].twLv || 0].name;
     return box('塔', SIDE_COL[t.side], nm, [`${tyBox('atk', 'tower', t.dmg * TOWER_DMG_MULT)}${tyBox('arm', 'fort', t.av)} 사거리 <b>${t.rng}</b> · 원거리 유닛을 먼저 노림`, t.built ? '시대가 올라가도 그대로' : '시대를 따라 같은 자리에서 자동으로 강해짐', t.side === ME ? `일꾼을 고르고 오른쪽 클릭하면 수리(체력 1당 금 ${REPAIR.gold})` : ''], `${Math.round(t.hp)} / ${t.max}`);
   }
   return '';
@@ -930,7 +972,7 @@ function infoHtml() {
 // ── 입력 ──
 function pick(wp) {
   { let hit = null; // 일꾼 그림(72px) 전체 — 겹쳐 서 있으면 앞(아래)에 그려진 일꾼(12-10: 목록 앞 일꾼이 잡혀 엉뚱한 일꾼이 골라졌음)
-    for (const w of G.workers) if (w.side === ME && Math.abs(w.x - wp.x) < 22 && wp.y > w.y - 62 && wp.y < w.y + 18 && (!hit || w.y > hit.y)) hit = w;
+    for (const w of G.workers) if (piOf(w) === ME && Math.abs(w.x - wp.x) < 22 && wp.y > w.y - 62 && wp.y < w.y + 18 && (!hit || w.y > hit.y)) hit = w;
     if (hit) return { k: 'workers', ids: [hit.id] }; }
   for (const b of G.sides[ME].bld) if (wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS) return { k: 'bld', side: ME, id: b.id }; // 내 건물 칸 안이면 건물 먼저(12-10 조작감)
   { // 유닛: 그려진 그림 상자 안이면(12-10 사용자: 고르기 힘듦) — 겹치면 앞(아래)에 그려진 것, 그다음 가까운 것
@@ -943,14 +985,14 @@ function pick(wp) {
   { // 건물: 그림은 칸보다 위로 솟음 — 칸 + 위쪽 지붕까지. 겹치면 앞(아래)에 그려진 것
     let hit = null;
     for (const s of G.sides) for (const b of s.bld) { const ft = foot(b.kind, b.wx, b.wy), up = b.cat === 'landmark' ? 10 : 34, side = b.cat === 'landmark' ? 0 : 12;
-      if ((s.i === ME || seen.has(b.id)) && wp.x >= ft.x0 - side && wp.x <= ft.x1 + side && wp.y >= ft.y0 - up && wp.y <= ft.y1 + 6 && (!hit || b.wy > hit.b.wy)) hit = { b, side: s.i }; }
+      if ((s.team !== AI || seen.has(b.id)) && wp.x >= ft.x0 - side && wp.x <= ft.x1 + side && wp.y >= ft.y0 - up && wp.y <= ft.y1 + 6 && (!hit || b.wy > hit.b.wy)) hit = { b, side: s.i }; }
     if (hit) return { k: 'bld', side: hit.side, id: hit.b.id };
   }
   for (const t of G.towers) { const p = towerPos(t); if ((t.side === ME || visible(p.x, p.y)) && Math.abs(p.x - wp.x) < 30 && wp.y > p.y - 64 && wp.y < p.y + 26) return { k: 'tower', id: t.id }; } // 타워 그림(86px)
-  for (const s of [0, 1]) { const p = BASE_POS[s]; if ((s === ME || seen.has('base')) && Math.abs(p.x - wp.x) < 135 && wp.y > p.y - 150 && wp.y < p.y + 95) return { k: 'base', side: s }; } // 도시 그림(290px)
+  for (const s of G.sides) { const p = cityPos(s); if ((s.team !== AI || seen.has('base' + s.i)) && Math.abs(p.x - wp.x) < 135 && wp.y > p.y - 150 && wp.y < p.y + 95) return { k: 'base', side: s.i }; } // 도시 그림(290px)
   return null;
 }
-const idleWorkers = () => G.workers.filter(w => w.side === ME && !w.job && !w.fix && w.tx == null);
+const idleWorkers = () => G.workers.filter(w => piOf(w) === ME && !w.job && !w.fix && w.tx == null);
 let idleI = 0;
 function nextIdle() { // 다음 쉬는 일꾼을 고르고 화면 가운데로
   const ws = idleWorkers(); if (!ws.length) return notify('쉬는 일꾼이 없습니다');
@@ -986,7 +1028,7 @@ addEventListener('mouseup', e => {
   if (Math.abs(d.x1 - d.x0) < 14 && Math.abs(d.y1 - d.y0) < 14) sel = pick(toWorld({ x: d.x0, y: d.y0 })); // 누른 자리 기준 · 손이 살짝 움직여도 클릭
   else { // 끌어서 고르기는 일꾼만
     const a = toWorld({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1) }), b = toWorld({ x: Math.max(d.x0, d.x1), y: Math.max(d.y0, d.y1) });
-    const ids = G.workers.filter(w => w.side === ME && w.x >= a.x && w.x <= b.x && w.y >= a.y && w.y <= b.y).map(w => w.id);
+    const ids = G.workers.filter(w => piOf(w) === ME && w.x >= a.x && w.x <= b.x && w.y >= a.y && w.y <= b.y).map(w => w.id);
     if (ids.length) sel = { k: 'workers', ids }; // 아무도 안 잡히면 고른 것을 그대로 둠
   }
   renderConsole();
@@ -1030,20 +1072,30 @@ mini.addEventListener('touchstart', e => { e.preventDefault(); miniGo(e.touches[
 mini.addEventListener('touchmove', e => { e.preventDefault(); miniGo(e.touches[0]); }, { passive: false });
 let order = null; // 방금 내린 명령 자리(잠깐 초록 원으로)
 cv.addEventListener('contextmenu', e => { e.preventDefault(); commandAt(toWorld(toCanvas(e))); });
+// 수리 대상의 자리 · 이름 · 상태 글 높이
+function fixPos(fx) {
+  if (fx.k === 'base') { const p = cityPos(G.sides[ME]); return { x: p.x, y: p.y, top: 170 }; }
+  if (fx.k === 'tower') { const t = G.towers.find(t => t.id === fx.id); if (!t) return null; const p = towerPos(t); return { x: p.x, y: p.y, top: 84 }; }
+  const b = G.sides[ME].bld.find(b => b.id === fx.id); return b ? { x: b.wx + BS / 2, y: b.wy + BS / 2, top: 62 } : null;
+}
+const fixName = fx => fx.k === 'base' ? '도시' : fx.k === 'tower' ? '타워' : (b => b ? BUILD[b.kind].name || b.kind : '건물')(G.sides[ME].bld.find(b => b.id === fx.id));
 function commandAt(wp) { // 오른쪽 클릭 · 길게 누르기: 짓기 그만두기 / 일꾼 이동 · 돕기 · 수리
   if (placing) { placing = null; renderConsole(); return; }
   const ws = myWorkers(); if (!ws.length) return;
   order = { x: wp.x, y: wp.y, t: performance.now() }; sfx('select', 0.7, 60);
   const b = G.sides[ME].bld.find(b => !b.done && wp.x >= b.wx && wp.x <= b.wx + BS && wp.y >= b.wy && wp.y <= b.wy + BS);
   // 내 타워 · 다 지은 건물 · 도시를 오른쪽 클릭하면 수리
-  const t = G.towers.find(t => { const p = towerPos(t); return t.side === ME && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30; });
+  const t = G.towers.find(t => { const p = towerPos(t); return piOf(t) === ME && Math.abs(p.x - wp.x) < 18 && Math.abs(p.y - wp.y) < 30; });
   const db = G.sides[ME].bld.find(x => x.done && x.hp < x.max && wp.x >= x.wx && wp.x <= x.wx + BS && wp.y >= x.wy && wp.y <= x.wy + BS);
-  const bp = BASE_POS[ME], fix = t ? { k: 'tower', id: t.id } : db ? { k: 'bld', id: db.id } : Math.abs(bp.x - wp.x) < 80 && Math.abs(bp.y - wp.y) < 80 ? { k: 'base' } : null;
+  const bp = cityPos(G.sides[ME]), fix = t ? { k: 'tower', id: t.id } : db ? { k: 'bld', id: db.id } : Math.abs(bp.x - wp.x) < 80 && Math.abs(bp.y - wp.y) < 80 ? { k: 'base' } : null;
+  if (fix) { order.fix = true; const p = fixPos(fix); if (p) { order.x = p.x; order.y = p.y; } } // 수리 명령은 대상 위에 노란 표시
+  let fixOk = 0, fixErr = null;
   ws.forEach((w, i) => {
-    if (fix) { const err = repair(G, ME, w.id, fix); if (err) notify(err, true); }
+    if (fix) { const err = repair(G, ME, w.id, fix); if (err) fixErr = err; else fixOk++; }
     else if (b) { const err = helpBuild(G, ME, w.id, b.id); if (err) notify(err, true); }
     else moveWorker(G, ME, w.id, wp.x + (i % 3) * 20, wp.y + Math.floor(i / 3) * 20);
   });
+  if (fix) { if (fixOk) { notify(`${fixName(fix)} 수리 명령 — 일꾼 ${fixOk}명`); sfx('done', 0.5); } else if (fixErr) notify(`수리 안 됨: ${fixErr}`, true); }
   renderConsole();
 }
 addEventListener('keydown', e => { const hk = HOTKEYS.indexOf(e.key); if (hk >= 0) $('cmd').querySelector(`[data-i="${hk}"]`)?.click(); if (e.key === ' ') { paused = !paused; e.preventDefault(); } keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key); if (e.key === 'Escape') { placing = null; renderConsole(); } if (e.key === 'F8' || e.key === 'Tab') { e.preventDefault(); nextIdle(); } });
@@ -1064,6 +1116,9 @@ $('cmd').addEventListener('mouseover', e => {
 $('cmd').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
 $('info').addEventListener('mouseover', e => { const el = e.target.closest('[data-ty]'); $('tip').style.display = el ? 'block' : 'none'; if (el) $('tip').innerHTML = tyTip(el.dataset.ty); });
 $('info').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
+// 연구 줄 칸을 누르면 취소(정보 칸이 매초 다시 그려져 click 은 놓칠 수 있어 pointerdown 으로)
+$('info').addEventListener('pointerdown', e => { const el = e.target.closest('[data-cq]'); if (!el || !sel || sel.k !== 'bld' || sel.side !== ME) return; e.stopPropagation();
+  const err = cancelResearch(G, ME, sel.id ?? sel.ids[0], el.dataset.cq); if (err) notify(err, true); else { notify(`연구 취소: ${el.dataset.cq} — 금을 돌려받았습니다`); sfx('cancel', 0.6); } renderConsole(); });
 $('topbar').addEventListener('click', e => {
   const a = e.target.closest('[data-a]'); if (!a) return;
   if (a.dataset.a === 'speed') speed = speed === 4 ? 1 : speed * 2;
@@ -1083,31 +1138,36 @@ function helpHtml() {
   const h = (t, ls) => `<div style="margin:0 0 10px"><b style="color:#ffe8a8;font-size:15px">${t}</b>${ls.map(l => `<div style="margin:3px 0 0 10px">· ${l}</div>`).join('')}</div>`;
   return `<div style="background:#10141c;border:2px solid #8c7a45;padding:16px 22px;width:900px;max-height:660px;overflow:auto;box-sizing:border-box;font-size:13px;line-height:1.45">
     <b style="font-size:20px;color:#ffe8a8">하는 법</b> <small style="color:#888">아무 데나 누르면 닫힘</small><div style="height:10px"></div><div style="columns:2;column-gap:26px">
-    ${h('이기는 법', ['상대 도시를 부수면 이깁니다. 내 도시가 부서지면 집니다', '길은 셋: 해상(위) · 중앙 · 하단. 유닛은 길을 따라 알아서 걸어가 싸웁니다'])}
+    ${h('이기는 법', ['상대 도시를 부수면 이깁니다. 내 도시가 부서지면 집니다', '3:3: 편마다 도시 셋(위 · 중앙 · 아래). 나는 서쪽 중앙. 상대 도시 셋을 모두 부수면 이깁니다. 무너진 도시의 건물은 남아 계속 유닛을 냅니다', '점수판의 +300 으로 같은 편에게 금을 보냅니다. 도시는 둘레의 적에게 미사일을 쏘고, 시대가 오를수록 세집니다', '길은 셋: 해상(위) · 중앙 · 하단. 유닛은 길을 따라 알아서 걸어가 싸웁니다'])}
     ${h('턴', ['30초마다 한 턴. 턴이 끝나는 순간 금 · 식량이 들어오고 <b>켜져 있는 생산 건물마다 유닛이 공짜로</b> 나옵니다', '돈은 유닛이 아니라 건물과 업그레이드에 씁니다'])}
-    ${h('일꾼', ['조종하는 것은 일꾼뿐입니다. 일꾼을 고르고 건물 단추 → 땅을 눌러 짓습니다', '오른쪽 클릭(터치는 길게 누르기): 이동 · 짓는 건물 돕기 · 타워/도시 수리', '위 막대의 「쉬는 일꾼」(F8 · Tab)으로 노는 일꾼을 찾습니다', '랜드마크는 발명가만 짓습니다(본진에서 뽑음)'])}
-    ${h('생산 건물', ['전사 양성소 · 노포 공방 · 부두 · 비행장(산업 시대부터)', '건물을 눌러 <b>업그레이드</b>하면 그 건물에서 나오는 유닛이 바뀝니다. 갈림길마다 공격 타입이 다릅니다', '건물이 길보다 위에 있으면 유닛이 윗줄로, 아래면 아랫줄로 걷습니다', '절약형 유닛은 싸지만 약합니다'])}
+    ${h('일꾼', ['조종하는 것은 일꾼뿐입니다. 일꾼을 고르고 건물 단추 → 땅을 눌러 짓습니다', '오른쪽 클릭(터치는 길게 누르기): 이동 · 짓는 건물 돕기 · 타워/도시 수리', '수리: 다친 내 타워 · 건물 · 도시를 오른쪽 클릭 — 노란 고리와 「수리 중」 글이 뜹니다. 맞은 뒤 3초 동안은 수리가 안 됩니다', '위 막대의 「쉬는 일꾼」(F8 · Tab)으로 노는 일꾼을 찾습니다', '랜드마크는 발명가만 짓습니다(본진에서 뽑음)'])}
+    ${h('생산 건물', ['전사 양성소 · 노포 공방 · 부두 · 비행장(산업 시대부터)', '건물을 눌러 <b>업그레이드</b>하면 그 건물에서 나오는 유닛이 바뀝니다. 갈림길마다 공격 타입이 다릅니다', '올리는 중에는 「올리기 취소」, 연구는 줄의 칸을 눌러 취소 — 낸 값은 돌려받습니다', '건물이 길보다 위에 있으면 유닛이 윗줄로, 아래면 아랫줄로 걷습니다', '절약형 유닛은 싸지만 약합니다'])}
     ${h('비콘', ['길마다 셋. 내 유닛만 곁에 있으면 내 것이 됩니다', '해상 비콘 = 금 · 중앙 비콘 = 인구 한도 · 하단 비콘 = 식량. 가운데 비콘은 두 배', '무역항 · 관청 · 곡창을 지으면 쥔 비콘 수만큼 금이 더 들어옵니다'])}
-    ${h('경제', ['농장 = 인구 한도 +2. 금고(→ 은행 → 증권거래소) = 가진 금에 이자', '도서관에서 기술을 연구하고, 기술을 모아 본진에서 시대를 올립니다(고대 → 중세 → 산업 → 현대)'])}
+    ${h('경제', ['농장 = 인구 한도 +2. 금고(→ 은행 → 증권거래소) = 가진 금에 이자', '도서관에서 기술을 연구하고, 기술을 모아 본진에서 시대를 올립니다(고대 → 중세 → 산업 → 현대)', '길 타워는 연구로 강해집니다(8단계): 석공 · 축성 · 화약 · 강철 · 소총 · 기관총 · 유도무기를 익힐 때마다 한 단계'])}
     ${h('상성', ['유닛 · 건물을 누르면 공격 · 방어 타입이 나오고, 마우스를 대면 상성이 보입니다', '기병 > 검 > 창 > 기병. 활은 갑옷에 약하고, 포는 건물 · 탈것에 강합니다', '공중은 총 · 연사 · 미사일 · 대공 유닛과 타워만 때릴 수 있습니다', '포병은 타워보다 멀리 쏘지만, 앞에서 봐 주는 아군이 있어야 합니다'])}
     ${h('단축키', ['숫자 줄 1~0 · - · = : 명령 단추 / Space: 멈춤 / Esc: 짓기 그만두기', '화면 이동: 방향키 · WASD · 가장자리 · 미니맵 · 가운데 단추로 끌기(터치는 끌기)', '건물 더블클릭(두 번 톡): 같은 건물 모두 고르기'])}
-    </div><div style="color:#888;font-size:11px;margin-top:6px">음악 · 효과음: OpenGameArt 의 CC0 자료 — troutsneeze 「Monster RPG 2」, Alexander Ehlers 「Free Music Pack」, cynicmusic 「Victory Theme」, Kenney · 80 CC0 RPG SFX. 고맙습니다.</div></div>`;
+    </div><div style="color:#888;font-size:11px;margin-top:6px">음악 · 효과음: OpenGameArt 의 CC0 자료 — Wolfgang_ · Spring Spring · yd · Ogrebane · Eldritch Grim · nene(배경 음악), cynicmusic 「Victory Theme」, Kenney · 80 CC0 RPG SFX. 고맙습니다.</div></div>`;
 }
 // 시작 화면(12-10): 처음 켜면 여기서 시작 — 뒤의 판은 멈춘 채 둠. inGame 이면 '돌아가기'로 하던 판을 계속
-function newMatch() { G = newGame(); sel = null; placing = null; msgs.length = 0; seen.clear(); hpPrev.clear(); $('over').dataset.w = ''; }
+// 난이도(12-10 사용자: 너무 쉽게 깸): 상대 편 컴퓨터만 금 수입 배율 + 판단 속도. 같은 편 컴퓨터는 그대로
+const DIFFS = [['보통', 1], ['어려움', 1.3], ['매우 어려움', 1.6], ['지옥', 2]];
+let DIFF = 0; try { DIFF = Math.min(DIFFS.length - 1, +localStorage.getItem('civwar-diff') || 0); } catch (e) {}
+const showDiff = () => { const el = $('title').querySelector('[data-t="diff"]'); if (el) el.textContent = `난이도: ${DIFFS[DIFF][0]}${DIFF ? ` (상대 수입 ×${DIFFS[DIFF][1]})` : ''}`; };
+function newMatch(mode) { G = newGame(mode); G.diff = DIFF; for (const s of teamPl(G, AI)) s.bonus = DIFFS[DIFF][1]; TILES.clear(); cam.x = 0; cam.y = BASE_POS[ME].y - 256; sel = null; placing = null; msgs.length = 0; seen.clear(); hpPrev.clear(); $('over').dataset.w = ''; }
 function showTitle(inGame) {
   paused = true; $('title').style.display = 'flex';
   let has = false; try { has = !!localStorage.getItem('civwar-save'); } catch (e) {}
-  $('title').querySelector('[data-t="load"]').classList.toggle('dis', !has);
+  $('title').querySelector('[data-t="load"]').classList.toggle('dis', !has); showDiff();
   $('title').querySelector('[data-t="back"]').style.display = inGame && !G.over ? '' : 'none';
 }
 const hideTitle = () => { $('title').style.display = 'none'; paused = false; };
 $('title').addEventListener('click', e => {
   const t = e.target.closest('[data-t]'); if (!t || t.classList.contains('dis')) return;
   const k = t.dataset.t;
-  if (k === 'new') { newMatch(); hideTitle(); }
+  if (k === 'new' || k === 'new3') { newMatch(k === 'new3' ? '3v3' : '1v1'); hideTitle(); }
   if (k === 'load') { loadGame(); hideTitle(); }
   if (k === 'back') hideTitle();
+  if (k === 'diff') { DIFF = (DIFF + 1) % DIFFS.length; try { localStorage.setItem('civwar-diff', DIFF); } catch (e) {} showDiff(); }
   if (k === 'arm') { $('armtab').innerHTML = armTable(); $('armtab').style.display = 'flex'; }
   if (k === 'tree') showTree();
   if (k === 'help') { $('armtab').innerHTML = helpHtml(); $('armtab').style.display = 'flex'; }
@@ -1115,7 +1175,8 @@ $('title').addEventListener('click', e => {
 
 // 확인용: ?demo=N 양쪽 다 컴퓨터로 N턴 미리 · &cam=x,y 화면 위치 · &sel=w 일꾼 고르기(u: 버프 많은 내 유닛) · &place=전사 짓기 자리 보기 · &arm=1 상성표
 const q = new URLSearchParams(location.search), demo = +q.get('demo');
-for (let i = 0; i < demo * 600 && !G.over; i++) { step(G, 0.05); if (i % 40 === 0) { aiThink(G, ME); aiThink(G, AI); } }
+if (q.get('mode') === '3v3') G = newGame('3v3'); // 확인용: ?mode=3v3
+for (let i = 0; i < demo * 600 && !G.over; i++) { step(G, 0.05); if (i % 40 === 0) for (const s of G.sides) aiThink(G, s.i); }
 // 부하 시험(12-10 사용자): ?stress=1 — 양쪽 현대 시대 · 길마다 생산 건물 6 · 랜드마크 6 · 관청 6 · 농장 6 으로 시작해 8턴 돌림
 if (q.get('stress')) {
   const GROUND_IMG = ['주력전차', '강습보병', '자주포', '보병전투차', '공격헬기', '미사일보병'], SEA = ['전함', '항공모함', '상륙함', '전함', '항공모함', '상륙함'];
@@ -1138,11 +1199,11 @@ if (q.get('stress')) {
     s.baseMax = s.baseHp = s.baseMax * 100; // 부하를 재는 동안 판이 끝나지 않게(끝나면 계산이 멈춰 0ms 로 보임)
   }
   for (let i = 0; i < 8 * 600 && !G.over; i++) step(G, 0.05);
-  seen.add('base'); for (const b of G.sides[AI].bld) seen.add(b.id);
+  for (const s of teamPl(G, AI)) { seen.add('base' + s.i); for (const b of s.bld) seen.add(b.id); }
 }
 if (q.get('cam')) [cam.x, cam.y] = q.get('cam').split(',').map(Number);
 if (q.get('sel') === 'b') sel = { k: 'base', side: ME };
-if (q.get('sel') === 'w') sel = { k: 'workers', ids: G.workers.filter(w => w.side === ME).map(w => w.id) };
+if (q.get('sel') === 'w') sel = { k: 'workers', ids: G.workers.filter(w => piOf(w) === ME).map(w => w.id) };
 if (q.get('place')) { placing = q.get('place'); mouse.in = true; mouse.x = 300; mouse.y = 300; }
 if (q.get('tip')) setInterval(() => { const el = $('info').querySelectorAll('[data-ty]')[+q.get('tip') - 1]; if (el) { $('tip').style.display = 'block'; $('tip').innerHTML = tyTip(el.dataset.ty); } }, 200); // 캡처용: ?tip=1 이면 첫 타입 칸의 말풍선을 띄움
 if (q.get('sel') === 'u') { const u = G.units.filter(u => u.side === ME).sort((a, b) => buffsOf(b).length - buffsOf(a).length)[0]; if (u) { sel = { k: 'unit', id: u.id }; const p = unitPos(u); cam.x = Math.max(0, p.x - 640); cam.y = Math.max(0, p.y - 256); } }

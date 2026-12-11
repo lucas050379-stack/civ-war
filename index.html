@@ -28,6 +28,8 @@
   /* 오른쪽 위 점수판(멀티보드) */
   #timebox { position: absolute; right: 8px; top: 40px; width: 190px; background: rgba(0,0,0,.85); border: 2px solid #8c7a45; border-radius: 4px; padding: 3px 10px; font-size: 15px; color: #ffcc00; display: flex; justify-content: space-between; }
   #board { position: absolute; right: 8px; top: 74px; width: 380px; background: rgba(0,0,0,.82); border: 2px solid #8c7a45; border-radius: 4px; font-size: 12px; }
+  #board .give { color: #ffd34a; border: 1px solid #8c7a45; border-radius: 3px; padding: 0 3px; margin-left: 4px; cursor: pointer; font-size: 11px; }
+  #board .give:hover { background: #5a4a1a; }
   #board .ttl { text-align: center; color: #ff3b3b; padding: 2px; border-bottom: 1px solid #555; }
   #board table { width: 100%; border-collapse: collapse; }
   #board td, #board th { padding: 1px 5px; text-align: right; white-space: nowrap; }
@@ -100,9 +102,10 @@
     <h1>문명대전</h1><div class="sub">시험판 · 고대에서 현대까지, 세 갈래 길의 전쟁</div>
     <div class="panel">
       <div class="tb" data-t="back" style="display:none">돌아가기</div>
-      <div class="tb" data-t="new">새 판</div><div class="tb" data-t="load">이어하기</div>
+      <div class="tb" data-t="new">새 판 1:1</div><div class="tb" data-t="new3" title="나는 서쪽 중앙 도시, 위 · 아래 도시는 같은 편 컴퓨터">새 판 3:3</div><div class="tb" data-t="load">이어하기</div>
       <div class="div"></div>
       <div class="row"><div class="tb small" data-t="arm">상성표</div><div class="tb small" data-t="tree">유닛 나무</div></div>
+      <div class="tb small" data-t="diff" title="상대 컴퓨터의 금 수입과 판단 속도가 달라집니다(새 판부터)">난이도: 보통</div>
       <div class="tb small" data-t="help">하는 법</div>
     </div>
   </div>
