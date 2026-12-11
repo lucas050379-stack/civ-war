@@ -808,6 +808,14 @@ function set(id, html) { const e = $(id); if (e._h !== html) { e.innerHTML = htm
 // ── 콘솔: 선택한 것의 정보 + 명령 카드 ──
 const costTxt = c => `${c.g ? `금 ${c.g}` : ''}${c.f ? ` 식 ${c.f}` : ''}${c.pop ? ` 인 ${c.pop}` : ''}`;
 // 같은 단계 유닛과의 상성(12-11 사용자: 올리기 전에 같은 단계의 누구에게 강한지 알려 주기) — 1:1 로 붙었을 때 서로를 잡는 빠르기의 비(공격 타입 · 방어 타입 · 장갑 · 특효 · 공중 여부)
+// 올리기 전 · 뒤 수치 비교(12-11 사용자: 올리기 전에 범위 · 연사 속도도 보이게) — 오르면 초록, 내리면 빨강(쏘는 간격은 짧을수록 좋음)
+function statDiff(from, to) {
+  const a = U[from], b = U[to], col = (x, y, lowGood) => x === y ? '#ddd' : (y > x) !== !!lowGood ? '#7dff8a' : '#ff8a7a';
+  const row = (nm, x, y, lowGood, unit = '') => `${nm} ${x}${unit} → <b style="color:${col(x, y, lowGood)}">${y}${unit}</b>`;
+  const dps = u => Math.round(u.dmg / u.cd * 10) / 10, ar = u => u.aoe ? (u.aoeLen ? `${u.aoeLen * 2}×${u.aoe * 2}` : u.aoe) : '없음';
+  return '<br>' + [row('체력', a.hp, b.hp), row('공격', a.dmg, b.dmg), row('쏘는 간격', a.cd, b.cd, true, '초'), row('초당 피해', dps(a), dps(b)), row('사거리', a.rng, b.rng),
+    `범위 ${ar(a)} → <b style="color:${col(a.aoe || 0, b.aoe || 0)}">${ar(b)}</b>`, `${KO[a.atk]} · ${KO[a.arm]} → <b>${KO[b.atk]} · ${KO[b.arm]}</b>`].join(' · ');
+}
 function matchTip(n, tiers = [U[n].tier]) { // tiers: 견줄 단계들 — 올릴 때는 지금 단계와 올린 뒤 단계를 함께(12-11 사용자: 2단계로 올리면 1 · 2단계 상성)
   const a = U[n], kill = (x, y, yn) => (y.air && !canHitAir(x)) || (!y.air && x.airOnly) ? 0 : dmgTo(x, y.arm, y.av, yn) / x.cd / y.hp;
   return [...new Set(tiers)].map(tier => { const out = [];
@@ -860,7 +868,7 @@ function commands() {
       if (ons.length) for (const n of U[b.type].next || []) { // 여럿이면 차례로, 돈이 모자라면 되는 만큼만
         const c = upCost(b, n, s), lock = unitLock(s, n);
         cmds.push({ icon: 'u_' + n, label: `${lock ? '🔒' : '→'} ${n}`, sub: `금 ${c}${ons.length > 1 ? ` ×${ons.length}` : ''}`, ok: !lock && s.gold >= c, act: () => applyAll(ons, x => upgrade(G, ME, x.id, n)),
-          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small>${matchTip(n, [U[b.type].tier, U[n].tier])}<br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
+          tip: `<b>${n}(으)로 업그레이드</b> <small>(${ERAS[U[n].era]})</small>${statDiff(b.type, n)}${matchTip(n, [U[b.type].tier, U[n].tier])}<br>${UP_TIME[U[n].tier]}초 걸림 — 그동안 지금 유닛은 그대로 나옴<br>이미 나간 유닛은 그대로, 다음 턴부터 새 유닛이 나옵니다${ons.length > 1 ? `<br>고른 ${ons.length}채를 차례로 — 금이 모자라면 되는 만큼만` : ''}<br>${unitTip(n)}${lock ? `<br><br><b>${lock}</b>` : ''}` });
       }
       const r = ons.reduce((a, x) => a + refund(s, x), 0), rc = offs.reduce((a, x) => a + reactivateCost(s, x), 0);
       if (b.kind !== '갤리선') cmds[10] = { label: `길: ${LANES[b.lane]}${xN}`, sub: `→ ${LANES[b.lane === 1 ? 2 : 1]}(으)로`, ok: true, act: () => { const to = b.lane === 1 ? 2 : 1; for (const x of list) x.lane = to; return null; },

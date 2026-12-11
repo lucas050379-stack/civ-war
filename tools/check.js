@@ -74,7 +74,10 @@ assert.equal(upCost({ type: '복엽기' }, '폭격기'), U.폭격기.total - U.�
 for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(!(u.rng > 110 && U[n].rng <= 60), `${k} → ${n}: 원거리에서 근접으로 급변하면 안 됨(12-11 사용자)`);
 { const gl = newGame(), sl = gl.sides[0]; sl.gold = 99999; sl.era = 3; sl.techs = Object.keys(TECH); const id = startBuild(gl, 0, '콜로세움', 80, 3250), b = sl.bld.find(b => b.id === id); b.prog = 1; finish(gl, sl, b);
   assert.equal(gl.units.length, 0, '다 지을 때 한꺼번에 내지 않음'); settleTurn(gl); settleTurn(gl); assert.equal(gl.units.filter(u => u.type === '검투사').length, 2, '콜로세움: 턴마다 검투사 1기(12-11 사용자)');
-  assert.equal(BUILD.콜로세움.pop, 2); assert(BUILD.콜로세움.g >= 700 + U.검투사.total - 10, '값에 유닛 총비용 포함'); }
+  assert.equal(BUILD.콜로세움.pop, 2); }
+for (let e = 0; e < 4; e++) { const gs = LANDMARKS.filter(k => BUILD[k].era === e).map(k => BUILD[k].g); assert(Math.max(...gs) <= Math.min(...gs) * 2, `${ERAS[e]} 랜드마크끼리 값 차이가 2배를 넘음(12-11 사용자: 같은 시대 값 차이가 심하면 안 됨)`); }
+assert.deepEqual([0, 1, 2, 3].map(e => LANDMARKS.filter(k => BUILD[k].era === e && BUILD[k].fx.perTurn).length), [1, 1, 1, 1], '유닛을 내는 랜드마크는 시대마다 하나(12-11 사용자)');
+for (const k of LANDMARKS) if (BUILD[k].fx.perTurn) { assert.equal(U[BUILD[k].fx.perTurn].era, BUILD[k].era, k + ': 그 시대 유닛을 냄'); assert(BUILD[k].g > U[BUILD[k].fx.perTurn].total, k + ': 값이 유닛 총비용보다 비싸야(12-11 사용자)'); }
 // 총비용 = 스탯(12-11 사용자): 올릴 때마다 값이 들고, 같은 역할이면 총비용이 큰 유닛이 더 셈 · 절약형은 이전 유닛보다 세고 같은 단계 보통 유닛보다 약함
 for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(upCost({ type: k }, n) >= 10, `${k} → ${n} 값 ${upCost({ type: k }, n)}`);
 { const pw = k => U[k].hp * U[k].dmg / U[k].cd; for (const [a, c, b] of [['전사', '야만전사', '검병'], ['검병', '농민병', '군단병'], ['군단병', '용병', '장검사']]) assert(pw(a) < pw(c) && pw(c) < pw(b), `절약형 ${c}: ${a} < ${c} < ${b}`);
