@@ -302,9 +302,9 @@ for (const k of LANDMARKS) { const c = BUILD[k]; assert.equal(c.f, 0, k); if (!c
   const id = startBuild(g8, 0, '갤리선', 200, 800), b = s8.bld.find(b => b.id === id); b.prog = 1; finish(g8, s8, b); b.type = '기구모함'; settleTurn(g8);
   assert.deepEqual(g8.units.filter(u => u.src === id).map(u => u.type).sort(), ['기구모함', '열기구정찰대'].sort(), '모함은 배 + 함재기'); }
 
-// 컴퓨터끼리 120턴: 오류 · NaN 없이, 한쪽만 이기지 않는지
+// 컴퓨터끼리 한 판(12-11 사용자: 10판은 너무 오래 걸림): 오류 · NaN 없이 도는지만 — 여러 판 · 승패는 node tools/games.js
 const wins = [0, 0];
-for (let r = 0; r < 10; r++) {
+for (let r = 0; r < 1; r++) {
   g = newGame();
   for (let i = 0; i < 120 * 30 * 10 && !g.over; i++) {
     step(g, 0.1);
