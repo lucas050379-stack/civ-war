@@ -390,7 +390,7 @@ function syncTowers(g, s) {
 }
 function finishEra(g, s) {
   s.era++; s.eraUp = null;
-  for (const w of g.workers) if (piOf(w) === s.i) w.era = s.era; // 일꾼 · 발명가는 시대를 따라 저절로 오름(12-11 사용자: 종류가 많아 고르기 불편 — 값도 모두 100 이라 옛 시대 것을 따로 둘 까닭이 없음)
+  for (const w of g.workers) if (piOf(w) === s.i && !w.inv) w.era = s.era; // 일꾼만 시대를 따라 저절로 오름(12-11 사용자: 종류가 많아 고르기 불편). 발명가는 그 시대 랜드마크를 짓는 유닛이라 그대로 — 같이 올렸더니 옛 시대 랜드마크를 못 지었음
   if (!s.out) s.baseHp += BASE_MAX[s.era] - s.baseMax; s.baseMax = BASE_MAX[s.era]; // 무너진 도시는 시대가 올라도 그대로
   say(g, `${pname(g, s.i)}이 ${ERAS[s.era]} 시대에 들어섰습니다`); // 길 타워는 시대가 아니라 연구(TOWER_TECH)로 오름 — towerLevel
 }

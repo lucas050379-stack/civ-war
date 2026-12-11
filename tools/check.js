@@ -78,6 +78,8 @@ for (const [k, u] of Object.entries(U)) for (const n of u.next || []) assert(!(u
 for (let e = 0; e < 4; e++) { const gs = LANDMARKS.filter(k => BUILD[k].era === e).map(k => BUILD[k].g); assert(Math.max(...gs) <= Math.min(...gs) * 2, `${ERAS[e]} 랜드마크끼리 값 차이가 2배를 넘음(12-11 사용자: 같은 시대 값 차이가 심하면 안 됨)`); }
 assert.deepEqual([0, 1, 2, 3].map(e => LANDMARKS.filter(k => BUILD[k].era === e && BUILD[k].fx.perTurn).length), [1, 1, 1, 1], '유닛을 내는 랜드마크는 시대마다 하나(12-11 사용자)');
 for (const k of LANDMARKS) if (BUILD[k].fx.perTurn) { assert.equal(U[BUILD[k].fx.perTurn].era, BUILD[k].era, k + ': 그 시대 유닛을 냄'); assert(BUILD[k].g > U[BUILD[k].fx.perTurn].total, k + ': 값이 유닛 총비용보다 비싸야(12-11 사용자)'); }
+{ const g = newGame(); g.sides[0].gold = 9999; trainWorker(g, 0); trainWorker(g, 0, true); finishEra(g, g.sides[0]); const ws = g.workers.filter(w => piOf(w) === 0); // 12-11 사용자: 시대가 올라도 발명가는 그대로(옛 시대 랜드마크를 지어야), 일꾼만 오름
+  assert(ws.filter(w => w.inv).every(w => w.era === 0), '발명가는 뽑은 시대 그대로'); assert(ws.filter(w => !w.inv).every(w => w.era === 1), '일꾼은 시대를 따라 오름'); }
 // 12-11: 노포 · 포는 붙은 적이 있으면 못 쏨 · 8단계 보병은 장갑차가 먼저 맞음
 { const mk = (g, side, type, x) => { const u = { id: g.id++, side, pi: side, lane: 1, type, x, pre: 0, ox: 0, oy: 0, hp: U[type].hp, cd: 0, src: null, landed: false, off: 0 }; g.units.push(u); return u; };
   let g = newGame(); g.towers = []; mk(g, 0, '연발노포', 1000); const far = mk(g, 1, '장검사', 1150); far.hp = 1e6; for (let i = 0; i < 80; i++) { step(g, 0.1); far.x = 1150; } assert(far.hp < 1e6, '멀리 있는 적은 쏨');

@@ -860,6 +860,10 @@ function commands() {
     const wk = WORKERS[s.era], iv = INVENTORS[s.era], e = ERA_UP[s.era];
     cmds.push({ icon: 'w_worker_' + s.era, label: wk.name, sub: `금 ${wk.g}`, ok: s.gold >= wk.g, act: () => trainWorker(G, ME), tip: `<b>${wk.name}</b><br>랜드마크 말고 모든 건물을 짓습니다${wk.speed > 1 ? `<br>짓는 속도 ×${wk.speed}` : ''}` });
     cmds.push({ icon: 'w_inventor_' + s.era, label: iv.name, sub: `금 ${iv.g}`, ok: s.gold >= iv.g, act: () => trainWorker(G, ME, true), tip: `<b>${iv.name}</b><br>랜드마크만 짓습니다` });
+    for (let o = 0; o < s.era; o++) { // 지난 시대 발명가도 뽑을 수 있음 — 둘째 줄에(그 시대 랜드마크는 그 시대 발명가만 지음)
+      const v = INVENTORS[o], top = ERAS[o];
+      cmds[4 + o] = { icon: 'w_inventor_' + o, label: v.name, sub: `금 ${v.g}`, ok: s.gold >= v.g, act: () => trainWorker(G, ME, true, o), tip: `<b>${v.name}</b><br>${top} 시대의 랜드마크를 짓습니다` };
+    }
     if (e) {
       const err = canEraUp(G, ME);
       cmds[3] = { label: s.eraUp ? `⌛ ${ERAS[s.era + 1]}` : `${ERAS[s.era + 1]} 시대로`, sub: `금 ${e.g} · ${e.turns}턴`, ok: !err, act: () => eraUp(G, ME),
